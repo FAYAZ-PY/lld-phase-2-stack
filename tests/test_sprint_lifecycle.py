@@ -283,3 +283,40 @@ class SprintLifecycleTests(unittest.TestCase):
         import asyncio
 
         asyncio.run(run_test())
+
+    def test_rejects_completion_when_sprint_is_missing_or_not_active(self) -> None:
+        async def run_test():
+            sprint_id = UUID("44444444-4444-4444-4444-444444444444")
+            non_active_sprint = type(
+                "Sprint",
+                (),
+                {"id": sprint_id, "status": "PLANNED"},
+            )()
+
+            for sprint in (None, non_active_sprint):
+                with self.subTest(sprint=sprint):
+                    db = SprintCompleteAsyncSession(sprint)
+
+                    with self.assertRaises(
+                        SprintStateConflictException
+                    ) as context:
+                        await SprintService().complete_sprint(
+                            db=db,
+                            sprint_id=sprint_id,
+                        )
+
+                    self.assertIn(
+                        "Only ACTIVE sprints can be completed",
+                        str(context.exception),
+                    )
+                    self.assertEqual(
+                        context.exception.details,
+                        {"sprint_id": str(sprint_id)},
+                    )
+                    self.assertEqual(len(db.statements), 1)
+                    self.assertFalse(db.committed)
+                    self.assertIsNone(db.refreshed)
+
+        import asyncio
+
+        asyncio.run(run_test())
