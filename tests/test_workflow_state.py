@@ -92,3 +92,13 @@ class InvalidWorkflowTransitionTests(unittest.TestCase):
             "2 child sub-tasks remain incomplete",
             exception.details["reason"],
         )
+
+
+class ChildCompletionWorkflowTests(unittest.TestCase):
+    def test_allows_completion_when_all_children_are_done(self) -> None:
+        state = WorkflowStateFactory.get_state("IN_PROGRESS")
+
+        state.validate_transition(
+            "DONE",
+            child_statuses=["DONE", "DONE", "DONE"],
+        )
