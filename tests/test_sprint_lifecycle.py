@@ -50,6 +50,26 @@ class SprintStartAsyncSession:
         self.refreshed = sprint
 
 
+class SprintCompleteAsyncSession:
+    def __init__(self, sprint):
+        self.sprint = sprint
+        self.statements = []
+        self.committed = False
+        self.refreshed = None
+
+    async def execute(self, statement):
+        self.statements.append(statement)
+        if len(self.statements) == 1:
+            return SprintQueryResult(self.sprint)
+        return None
+
+    async def commit(self):
+        self.committed = True
+
+    async def refresh(self, sprint):
+        self.refreshed = sprint
+
+
 class SprintLifecycleTests(unittest.TestCase):
     def test_creates_planned_sprint(self) -> None:
         async def run_test():
@@ -175,6 +195,33 @@ class SprintLifecycleTests(unittest.TestCase):
             self.assertEqual(db.execute_count, 2)
             self.assertFalse(db.committed)
             self.assertIsNone(db.refreshed)
+
+        import asyncio
+
+        asyncio.run(run_test())
+
+    def test_completes_sprint_and_returns_unfinished_items_to_backlog(self) -> None:
+        async def run_test():
+            sprint_id = UUID("44444444-4444-4444-4444-444444444444")
+            sprint = type(
+                "Sprint",
+                (),
+                {"id": sprint_id, "status": "ACTIVE"},
+            )()
+            db = SprintCompleteAsyncSession(sprint)
+
+            completed = await SprintService().complete_sprint(
+                db=db,
+                sprint_id=sprint_id,
+            )
+
+            self.assertEqual(len(db.statements), 2)
+            rollover_params = db.statements[1].compile().params
+            self.assertIn(None, rollover_params.values())
+            self.assertEqual(completed.status, "COMPLETED")
+            self.assertTrue(db.committed)
+            self.assertIs(db.refreshed, sprint)
+            self.assertIs(completed, sprint)
 
         import asyncio
 

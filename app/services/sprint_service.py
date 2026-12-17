@@ -1,10 +1,12 @@
+from typing import Optional
 from uuid import UUID
 
-from sqlalchemy import and_, select
+from sqlalchemy import and_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ScrumDomainException, SprintStateConflictException
 from app.models.sprint import SprintModel
+from app.models.work_item import WorkItemModel
 from app.schemas.sprint import SprintCreate
 
 
@@ -25,6 +27,38 @@ class SprintService:
         )
 
         db.add(sprint)
+        await db.commit()
+        await db.refresh(sprint)
+        return sprint
+
+    async def complete_sprint(
+        self,
+        db: AsyncSession,
+        sprint_id: UUID,
+        target_sprint_id: Optional[UUID] = None,
+    ) -> SprintModel:
+        sprint_result = await db.execute(
+            select(SprintModel).where(SprintModel.id == sprint_id)
+        )
+        sprint = sprint_result.scalar_one_or_none()
+        if not sprint or sprint.status != "ACTIVE":
+            raise SprintStateConflictException(
+                sprint_id=str(sprint_id),
+                message="Only ACTIVE sprints can be completed.",
+            )
+
+        await db.execute(
+            update(WorkItemModel)
+            .where(
+                and_(
+                    WorkItemModel.sprint_id == sprint_id,
+                    WorkItemModel.status != "DONE",
+                )
+            )
+            .values(sprint_id=target_sprint_id)
+        )
+
+        sprint.status = "COMPLETED"
         await db.commit()
         await db.refresh(sprint)
         return sprint
