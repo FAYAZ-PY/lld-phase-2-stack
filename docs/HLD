@@ -1,0 +1,154 @@
+High-Level Design Specification: Scrum Work Item Management System
+1. System Overview & Architectural Vision
+System design in modern software engineering establishes the structural framework that guides software development. High-level design defines the overarching architecture, key service boundaries, technology selections, and data flow patterns before code implementation begins. This document provides a comprehensive High-Level Design for a Scrum Work Item Management System—a platform engineered to replicate core workflow management capabilities found in enterprise tools such as Jira, Azure DevOps, and GitHub Projects.
+The central objective of this system is to enable software teams to organize, plan, execute, and track work across iterative Scrum sprints. The system caters to team members, Scrum Masters, and Product Owners by providing interactive backlog management, customizable Kanban and Scrum boards, real-time board synchronization, and velocity analytics.
+To ensure rapid onboarding and minimal infrastructure complexity for early-career developers, the platform adopts a Modular Monolith architecture pattern. This design bundles tightly coupled domain capabilities into clean, isolated Python backend modules while preserving a zero-cost cloud footprint using the AWS Free Tier ecosystem.
+The overall cloud topology is structured across distinct architectural tiers:
+Client Tier: A Single Page Application (SPA) built with React and Vite, delivering interactive user interfaces and maintaining persistent WebSocket connections for real-time collaboration.
+Cloud Edge & Static Distribution Tier: AWS CloudFront serving as the Content Delivery Network (CDN) backed by an AWS Simple Storage Service (S3) bucket for hosting static frontend assets (HTML, CSS, JavaScript) with automated HTTPS SSL termination.
+Application Server Tier: An AWS Elastic Compute Cloud (EC2) micro instance (t3.micro or t2.micro) running Ubuntu Linux. The instance hosts an NGINX reverse proxy for request routing, SSL management, and static file caching, alongside a Python FastAPI application server running on Uvicorn.
+Data & Storage Tier: AWS Relational Database Service (RDS) running PostgreSQL (db.t3.micro) for ACID-compliant structured data persistence, coupled with an AWS S3 bucket for file attachments and user avatars.
+The cloud hosting strategy maps every backend and frontend component to AWS Free Tier services. Static frontend assets are hosted on AWS S3 and accelerated globally using AWS CloudFront. The core Python API server operates inside a single AWS EC2 micro instance running Uvicorn behind an NGINX reverse proxy. Relational persistence is managed by AWS RDS PostgreSQL, while issue attachments and user avatars are stored securely in an S3 bucket.
+2. System Scope & Functional Requirements
+Defining system boundaries is an essential prerequisite for high-level architectural planning. Functional requirements establish the explicit operations the system must execute, while non-functional requirements dictate performance targets, scaling limits, and operational constraints.
+The system encompasses five primary functional domains that collectively support the agile software development lifecycle. The following functional matrix details the core capabilities of the platform:
+Functional Domain
+Key Capabilities
+User Roles Impacted
+Work Item Management
+Full lifecycle tracking of Epics, User Stories, Tasks, and Bugs; state transition rules (To Do, In Progress, Review, Done); workflow updates.
+Developers, QA Engineers, Scrum Masters
+Backlog & Sprint Planning
+Global backlog creation, sprint cycle creation, story point estimation, item ordering, and sprint commitment boundaries.
+Product Owners, Scrum Masters
+Real-Time Boards
+Interactive Scrum and Kanban boards featuring drag-and-drop state updates and instantaneous WebSocket broadcast across active team sessions.
+Developers, Team Members
+Search & Analytics
+Multi-attribute issue filtering (assignee, tag, priority, status), sprint velocity charts, and real-time burn-down metrics calculation.
+Scrum Masters, Tech Leads
+Notifications & Audit History
+Asynchronous background alerts for work item assignments, status updates, comment threads, and detailed field audit logging.
+All Project Members
+Complementing these functional capabilities are non-functional constraints tailored for small-to-medium teams operating within resource-constrained environments:
+As established in software design fundamentals, high-level design addresses system-wide qualities such as availability, low-latency synchronization, and data consistency, establishing the guardrails within which low-level component logic is written.
+Cost Efficiency: Zero baseline infrastructure expenditure achieved by leveraging 750 free monthly hours on AWS EC2 and RDS, alongside free tier allowances on AWS CloudFront and S3.
+Low Latency Synchronization: Board state drag-and-drop operations must reflect across connected team browsers within 200 milliseconds via persistent WebSocket channels.
+Data Consistency: Strict transactional integrity (ACID compliance) for work item state transitions, sprint status updates, and user assignments.
+Operational Simplicity: Automated API documentation provided natively through FastAPI's Swagger UI endpoint, eliminating manual API specification maintenance.
+3. High-Level Architecture & Deployment Topology
+The system architecture utilizes a layered modular monolith structure to maintain a clear separation of concerns while avoiding the operational overhead of microservices. Request traffic enters through AWS CloudFront and NGINX before reaching the application logic.
+The architectural layers are structured to ensure request isolation, secure authentication, clean data handling, and asynchronous event execution:
+Client & Presentation Layer: Built with React (Vite) and Tailwind CSS. Client state is managed using React Query (TanStack Query) for REST endpoints and local state hooks for real-time WebSocket messaging. Interactive drag-and-drop UI functionality is powered by the hello-pangea/dnd library.
+Reverse Proxy & Gateway Layer: NGINX runs on the EC2 instance to terminate SSL certificates, manage client request timeouts, compress HTTP payloads, and route REST requests (/api/v1/*) and WebSocket connections (/ws/*) to the Uvicorn application server.
+Application & Business Logic Layer: A Python FastAPI application structured into decoupled domain packages. Each module exposes specific service classes, SQLAlchemy data models, and Pydantic request/response schemas.
+Data Persistence & File Layer: AWS RDS PostgreSQL stores structured relational data. AWS S3 provides blob storage for media and document attachments uploaded to individual work items.
+4. Modular Monolith Service Breakdown
+To facilitate progressive Low-Level Design (LLD) development by engineering team members, the backend application is segregated into six core modules. Each module maintains explicit boundaries and communicates internally through typed Python interfaces or internal event dispatchers.
+The internal service layout defines clear responsibilities and interaction flows across the modules:
+Authentication & Workspace Module: Interacts with the relational database to validate credentials and enforce workspace access control.
+Work Item Core Module: Interacts with the Database for CRUD operations and triggers events to the Real-Time Board Sync and Notification modules upon state updates.
+Sprint & Backlog Module: Coordinates with the Work Item Core Module to update sprint assignments and computes commitment baselines.
+Real-Time Board Sync Module: Accepts state update events from the Work Item Module and broadcasts updates via persistent WebSockets to connected browsers.
+Search & Analytics Module: Queries indexed database views to calculate burn-down metrics and velocity trends.
+Notifications & Audit Module: Consumes background tasks to send emails via AWS SES and append immutable audit log records.
+4.1 Authentication & Workspace Module
+Manages organization accounts, user identity, project memberships, and access policies. It handles password hashing using bcrypt, issues signed JSON Web Tokens (JWT) for session management, and enforces Role-Based Access Control (RBAC) across Administrator, Product Owner, Scrum Master, and Developer roles.
+4.2 Work Item Core Module
+Encapsulates the core Scrum domain entities including Epics, User Stories, Tasks, and Bugs. This module enforces workflow state machines (e.g., verifying that a Task cannot move to Done if child sub-tasks remain incomplete), records field-level audit histories, manages story point attributes, and controls parent-child hierarchy relationships.
+4.3 Sprint & Backlog Management Module
+Handles the creation, configuration, and execution of sprint iterations. It provides ordering logic for the global product backlog, controls sprint activation and closure events, and manages the migration of uncompleted work items to future sprints or the product backlog upon sprint completion.
+4.4 Real-Time Board Synchronization Module
+Maintains an in-memory WebSocket connection hub (ConnectionManager) within the FastAPI runtime. When a team member modifies a work item state on a board, this module broadcasts a lightweight JSON payload to all socket connections associated with that active project board.
+4.5 Search & Analytics Module
+Provides multi-parameter filtering over work items and computes velocity and burn-down analytics. Using optimized SQL queries and index strategies in PostgreSQL, it aggregates completed story points across historical sprints to generate team throughput charts.
+4.6 Notifications & Audit Module
+Utilizes FastAPI's built-in BackgroundTasks runner to execute asynchronous tasks post-HTTP response. It formats and dispatches email notifications via AWS Simple Email Service (SES) when users are assigned to items or mentioned in comments, and writes immutable records to the system audit table.
+5. Data Architecture & Database Schema Strategy
+Data design establishes relational structures, indexing plans, and storage boundaries required for reliable software execution. Low-level database design builds directly upon this high-level schema framework.
+The primary database utilizes PostgreSQL on AWS RDS. The entity-relationship model prioritizes referential integrity through foreign key constraints and fast lookup performance via targeted database indexing.
+The table structure organizes the domain into seven core tables:
+Entity Name
+Primary Key
+Key Attributes
+Foreign Keys & Relationships
+users
+id (UUID)
+email, password_hash, full_name, role
+Unique index on email.
+projects
+id (UUID)
+name, key (e.g., "PROJ"), created_at
+Belongs to an Organization; has many Sprints and Work Items.
+sprints
+id (UUID)
+name, start_date, end_date, status (PLANNED, ACTIVE, COMPLETED)
+Foreign key to projects.id. Index on (project_id, status).
+work_items
+id (UUID)
+ticket_key (e.g., "PROJ-101"), title, description, item_type, status, priority, story_points
+Foreign keys to projects.id, sprints.id (nullable), users.id (assignee_id), work_items.id (parent_id). Index on sprint_id, status.
+workflows
+id (UUID)
+state_name, position (order)
+Foreign key to projects.id.
+comments
+id (UUID)
+body, created_at
+Foreign keys to work_items.id, users.id (author_id).
+attachments
+id (UUID)
+file_name, s3_url, file_size, mime_type
+Foreign key to work_items.id.
+6. API Interface Contracts & Real-Time Protocols
+Communication protocols define how client applications exchange data with backend services. High-level design dictates URL structures, HTTP methods, authentication headers, payload formats, and real-time message structures.
+6.1 RESTful API Conventions
+All HTTP endpoints operate under the /api/v1 namespace, require a Bearer <JWT_TOKEN> in the Authorization header, and accept/return application/json payloads.
+POST /api/v1/auth/login: Authenticates credentials and returns JWT access token.
+GET /api/v1/projects/{project_id}/backlog: Fetches unassigned work items in the product backlog.
+POST /api/v1/work-items: Creates a new Epic, Story, Task, or Bug.
+PATCH /api/v1/work-items/{item_id}: Updates attributes (e.g., state transition, assignee update, story point revision).
+POST /api/v1/sprints: Initializes a new sprint cycle.
+POST /api/v1/sprints/{sprint_id}/start: Activates a sprint and locks scope baseline.
+GET /api/v1/analytics/sprints/{sprint_id}/burndown: Retrieves burn-down data points for chart rendering.
+6.2 WebSocket Real-Time Synchronization Protocol
+Client connections establish persistent connections via ws://<domain>/ws/projects/{project_id}/board?token=<JWT_TOKEN>.
+When an action occurs (such as dragging a card across board columns), the client transmits a structured payload, which the server validates and broadcasts:
+{
+  "event": "WORK_ITEM_MOVED",
+  "project_id": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
+  "payload": {
+    "work_item_id": "a4f891b2-2e11-4f81-a901-81f12e8b0012",
+    "previous_status": "IN_PROGRESS",
+    "new_status": "DONE",
+    "updated_by": "user_771",
+    "timestamp": "2026-12-06T20:30:00Z"
+  }
+}
+7. Progressive Low-Level Design (LLD) Transition Roadmap
+Low-Level Design translates high-level architectural decisions into concrete component specifications, class diagrams, database schemas, and method definitions. To transition smoothly from this HLD document to active software construction, engineering team members should follow a structured four-phase implementation roadmap.
+The transition process follows a sequential progression that allows developers to move from abstract specifications to production code:
+Phase 1: Database Schemas & Pydantic Data Contracts: Establish relational models and validation rules.
+Phase 2: Class Diagrams & Domain Service Logic: Write concrete service classes, state machines, and API handlers.
+Phase 3: WebSocket Connection Hub & React UI Wiring: Connect real-time messaging hubs to interactive React drag-and-drop components.
+Phase 4: AWS Deployment & End-to-End Verification: Configure server instances, managed databases, static CDN hosting, and verify system integration.
+7.1 Phase 1: Database Schemas & Pydantic Data Contracts
+Developers must begin by creating concrete Python files inside app/models/ and app/schemas/.
+Write SQLAlchemy ORM class models corresponding to the entity-relationship design detailed in Section 5.
+Initialize Alembic database migration scripts (alembic revision --autogenerate -m "Initial schema") to create PostgreSQL tables.
+Define Pydantic models for API request validation (e.g., WorkItemCreate, WorkItemUpdate, SprintResponse).
+7.2 Phase 2: Class Diagrams & Domain Service Logic
+Develop internal class relationships and business rules inside app/services/.
+Create WorkItemService containing methods like create_item(), transition_status(), and assign_user(). Apply the State Pattern to validate state transitions based on project workflow rules.
+Implement SprintService with methods for start_sprint(), complete_sprint(), and reorder_backlog().
+Build custom exception handlers (e.g., InvalidStateTransitionException) to return clear HTTP 400 error responses.
+7.3 Phase 3: WebSocket Connection Hub & React UI Wiring
+Implement the live collaboration interface connecting React frontend components to backend handlers.
+Build ConnectionManager class in Python to track active WebSocket instances grouped by project_id.
+Create React frontend components utilizing hello-pangea/dnd for Kanban board column drag-and-drop.
+Wire custom React hooks (useWebSocket) to optimistic UI state updates, ensuring immediate drag feedback while background socket messages sync state across peer browsers.
+7.4 Phase 4: AWS Deployment & End-to-End Verification
+Deploy and validate the functional product within the AWS Free Tier environment.
+Provision an AWS EC2 instance (t3.micro) running Ubuntu and install NGINX, Python 3.12, and Uvicorn.
+Configure an AWS RDS PostgreSQL instance (db.t3.micro) within an AWS VPC Security Group accepting inbound database connections exclusively from the EC2 instance.
+Deploy static React build artifacts to AWS S3, enable static web hosting, and set up AWS CloudFront distribution for CDN acceleration and free SSL certificate termination.

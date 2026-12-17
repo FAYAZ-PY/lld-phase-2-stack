@@ -1,0 +1,680 @@
+Low-Level Design Specification: Phase 2 — Class Diagrams & Domain Service Logic
+1. Domain Service Layer Architectural Framework
+System design translates high-level architectural decisions into executable component definitions. Following the database schema and Pydantic data contracts established in Phase 1, Phase 2 details the internal business logic, state machines, error-handling mechanisms, and class interactions that compose the Application Service Layer (app/services/).
+In a Modular Monolith architecture, the domain service layer sits directly between API route controllers (app/api/) and database models (app/models/). Placing business logic inside dedicated service classes prevents "fat controllers" and ensures that domain rules remain testable, reusable, and independent of HTTP protocols.
+┌─────────────────────────────────────────────────────────┐
+│              FastAPI Route Controllers                  │
+│       (app/api/v1/work_items.py, sprints.py)            │
+└──────────────────────────┬──────────────────────────────┘
+                           │ Invokes Service Methods
+                           ▼
+┌─────────────────────────────────────────────────────────┐
+│                 Domain Service Layer                    │
+│      (WorkItemService, SprintService, AuthService)      │
+│  - Executes Business Logic                              │
+│  - Validates Workflow Transitions (State Pattern)       │
+│  - Enforces RBAC & Domain Constraints                   │
+└──────────────────────────┬──────────────────────────────┘
+                           │ Interacts via SQLAlchemy ORM
+                           ▼
+┌─────────────────────────────────────────────────────────┐
+│               Data Access & ORM Models                  │
+│         (app/models/work_item.py, sprint.py)            │
+└─────────────────────────────────────────────────────────┘
+Core Design Principles for Service Implementation
+Single Responsibility Principle (SRP): Each service module manages a distinct domain bounded context (WorkItemService handles issue lifecycles; SprintService handles iteration boundaries; AuthService handles authentication and RBAC).
+Explicit Transaction Management: Database operations receive an active AsyncSession object injected per request. Services execute modifications within explicit transaction boundaries and raise domain exceptions on rule violations.
+State Pattern for State Transitions: Work item state changes are validated through dedicated state transition classes, ensuring invalid status jumps (e.g., from To Do directly to Done without meeting criteria) are rejected.
+Separation of Domain Exceptions: Services raise custom Python domain exceptions rather than returning HTTP responses. FastAPI exception handlers translate these domain exceptions into standardized JSON HTTP error responses.
+2. Custom Exception Hierarchy & Error Translation
+To maintain clean architecture, service methods do not raise generic HTTP exceptions (such as HTTPException(status_code=400)). Instead, services raise strongly typed domain exceptions defined in app/core/exceptions.py. A centralized exception handler in app/core/error_handlers.py translates these exceptions into consistent API responses.
+2.1 Domain Exception Hierarchy (app/core/exceptions.py)
+"""
+Custom domain exception hierarchy for the Scrum Work Item Management System.
+"""
+from typing import Any, Dict, Optional
+
+
+class ScrumDomainException(Exception):
+    """Base exception class for all domain-specific errors."""
+
+    def __init__(self, message: str, details: Optional[Dict[str, Any]] = None):
+        super().__init__(message)
+        self.message = message
+        self.details = details or {}
+
+
+class WorkItemNotFoundException(ScrumDomainException):
+    """Raised when a requested work item does not exist."""
+
+    def __init__(self, work_item_id: str):
+        super().__init__(
+            message=f"Work item with ID '{work_item_id}' was not found.",
+            details={"work_item_id": work_item_id},
+        )
+
+
+class InvalidStateTransitionException(ScrumDomainException):
+    """Raised when a work item status transition violates workflow rules."""
+
+    def __init__(self, current_status: str, target_status: str, reason: str):
+        super().__init__(
+            message=f"Cannot transition from '{current_status}' to '{target_status}': {reason}",
+            details={
+                "current_status": current_status,
+                "target_status": target_status,
+                "reason": reason,
+            },
+        )
+
+
+class SprintStateConflictException(ScrumDomainException):
+    """Raised when a sprint operation conflicts with current sprint lifecycle state."""
+
+    def __init__(self, sprint_id: str, message: str):
+        super().__init__(
+            message=f"Sprint state error for sprint '{sprint_id}': {message}",
+            details={"sprint_id": sprint_id},
+        )
+
+
+class BacklogOrderConflictException(ScrumDomainException):
+    """Raised when reordering items in the backlog fails due to invalid parameters."""
+
+    def __init__(self, message: str):
+        super().__init__(message=message)
+
+
+class PermissionDeniedException(ScrumDomainException):
+    """Raised when a user lacks required permissions for an action."""
+
+    def __init__(self, user_id: str, required_role: str, action: str):
+        super().__init__(
+            message=f"User '{user_id}' lacks required role '{required_role}' to perform '{action}'.",
+            details={"user_id": user_id, "required_role": required_role, "action": action},
+        )
+2.2 Global FastAPI Error Handlers (app/core/error_handlers.py)
+"""
+FastAPI Exception Handlers translating domain exceptions into standard HTTP JSON responses.
+"""
+from fastapi import FastAPI, Request, status
+from fastapi.responses import JSONResponse
+from app.core.exceptions import (
+    ScrumDomainException,
+    WorkItemNotFoundException,
+    InvalidStateTransitionException,
+    SprintStateConflictException,
+    PermissionDeniedException,
+)
+
+
+def register_exception_handlers(app: FastAPI) -> None:
+    """Registers exception handlers with the FastAPI application instance."""
+
+    @app.exception_handler(WorkItemNotFoundException)
+    async def work_item_not_found_handler(request: Request, exc: WorkItemNotFoundException):
+        return JSONResponse(
+            status_code=status.HTTP_404_NOT_FOUND,
+            content={"error": "NOT_FOUND", "message": exc.message, "details": exc.details},
+        )
+
+    @app.exception_handler(InvalidStateTransitionException)
+    async def invalid_transition_handler(request: Request, exc: InvalidStateTransitionException):
+        return JSONResponse(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            content={"error": "INVALID_STATE_TRANSITION", "message": exc.message, "details": exc.details},
+        )
+
+    @app.exception_handler(SprintStateConflictException)
+    async def sprint_conflict_handler(request: Request, exc: SprintStateConflictException):
+        return JSONResponse(
+            status_code=status.HTTP_409_CONFLICT,
+            content={"error": "SPRINT_STATE_CONFLICT", "message": exc.message, "details": exc.details},
+        )
+
+    @app.exception_handler(PermissionDeniedException)
+    async def permission_denied_handler(request: Request, exc: PermissionDeniedException):
+        return JSONResponse(
+            status_code=status.HTTP_403_FORBIDDEN,
+            content={"error": "PERMISSION_DENIED", "message": exc.message, "details": exc.details},
+        )
+
+    @app.exception_handler(ScrumDomainException)
+    async def generic_domain_exception_handler(request: Request, exc: ScrumDomainException):
+        return JSONResponse(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            content={"error": "DOMAIN_ERROR", "message": exc.message, "details": exc.details},
+        )
+3. Class Relationships & Service Interfaces
+The service layer defines clear boundaries using typed Python protocols and concrete implementations.
+3.1 Domain Class Structure Matrix
+Service Class
+Injected Dependencies
+Core Responsibilities
+Inter-Service Interactions
+WorkItemService
+AsyncSession
+Work item CRUD, state machine execution, assignee updates, sub-task guard checks.
+Emits real-time events to BoardSyncManager, records audit trails via AuditService.
+SprintService
+AsyncSession
+Sprint lifecycle (PLANNED -> ACTIVE -> COMPLETED), backlog re-indexing, item rollover.
+Queries WorkItemService to validate sprint closure conditions.
+AuthService
+AsyncSession
+Password hashing (bcrypt), JWT generation/validation, RBAC role authorization checks.
+Injected into API routes as FastAPI dependencies (get_current_user).
+3.2 Service Interface Protocols (app/services/interfaces.py)
+"""
+Abstract interfaces defining domain service contracts.
+"""
+from typing import Protocol, List, Optional, Dict, Any
+from uuid import UUID
+from sqlalchemy.ext.asyncio import AsyncSession
+from app.schemas.work_item import WorkItemCreate, WorkItemUpdate
+from app.schemas.sprint import SprintCreate
+
+
+class WorkItemServiceInterface(Protocol):
+    async def create_item(
+        self, db: AsyncSession, schema: WorkItemCreate, project_id: UUID, current_user_id: UUID
+    ) -> Any: ...
+
+    async def transition_status(
+        self, db: AsyncSession, item_id: UUID, target_status: str, current_user_id: UUID
+    ) -> Any: ...
+
+    async def assign_user(
+        self, db: AsyncSession, item_id: UUID, assignee_id: Optional[UUID], current_user_id: UUID
+    ) -> Any: ...
+
+
+class SprintServiceInterface(Protocol):
+    async def create_sprint(self, db: AsyncSession, project_id: UUID, schema: SprintCreate) -> Any: ...
+
+    async def start_sprint(self, db: AsyncSession, sprint_id: UUID, project_id: UUID) -> Any: ...
+
+    async def complete_sprint(
+        self, db: AsyncSession, sprint_id: UUID, target_sprint_id: Optional[UUID] = None
+    ) -> Any: ...
+4. State Pattern Implementation for Workflow Transitions
+In Scrum workflows, work items transition through defined states: TO_DO, IN_PROGRESS, REVIEW, and DONE. Indiscriminate status changes (e.g., jumping from TO_DO directly to DONE without code review, or marking a story as DONE when child tasks remain incomplete) introduce process bugs.
+The State Pattern encapsulates state transition rules in dedicated state handler classes.
+              ┌─────────┐
+              │  TO_DO  │
+              └────┬────┘
+                   │
+         ┌─────────┴─────────┐
+         ▼                   ▼
+  ┌─────────────┐     ┌─────────────┐
+  │ IN_PROGRESS │◄───►│    DONE     │ (Direct cancellation or reopening)
+  └──────┬──────┘     └─────────────┘
+         │                   ▲
+         ▼                   │
+  ┌─────────────┐            │
+  │   REVIEW    ├────────────┘
+  └─────────────┘
+4.1 Workflow State Machine (app/services/workflow_state.py)
+"""
+State Pattern implementation for Scrum Work Item workflow transitions.
+"""
+from abc import ABC, abstractmethod
+from typing import Set, List
+from app.core.exceptions import InvalidStateTransitionException
+
+
+class WorkItemState(ABC):
+    """Abstract Base Class for Work Item States."""
+
+    @property
+    @abstractmethod
+    def name(self) -> str:
+        pass
+
+    @property
+    @abstractmethod
+    def allowed_transitions(self) -> Set[str]:
+        pass
+
+    def validate_transition(self, target_status: str, child_statuses: List[str]) -> None:
+        """Validates if transitioning to target_status is allowed."""
+        if target_status not in self.allowed_transitions:
+            raise InvalidStateTransitionException(
+                current_status=self.name,
+                target_status=target_status,
+                reason=f"Allowed transitions from '{self.name}' are: {list(self.allowed_transitions)}",
+            )
+
+        # Guard clause: Cannot move to DONE if any child sub-task is not DONE
+        if target_status == "DONE":
+            incomplete_children = [s for s in child_statuses if s != "DONE"]
+            if incomplete_children:
+                raise InvalidStateTransitionException(
+                    current_status=self.name,
+                    target_status=target_status,
+                    reason=f"Cannot mark item as DONE while {len(incomplete_children)} child sub-tasks remain incomplete.",
+                )
+
+
+class ToDoState(WorkItemState):
+    @property
+    def name(self) -> str:
+        return "TO_DO"
+
+    @property
+    def allowed_transitions(self) -> Set[str]:
+        return {"IN_PROGRESS", "DONE"}  # DONE allows direct cancellation of items
+
+
+class InProgressState(WorkItemState):
+    @property
+    def name(self) -> str:
+        return "IN_PROGRESS"
+
+    @property
+    def allowed_transitions(self) -> Set[str]:
+        return {"TO_DO", "REVIEW", "DONE"}
+
+
+class ReviewState(WorkItemState):
+    @property
+    def name(self) -> str:
+        return "REVIEW"
+
+    @property
+    def allowed_transitions(self) -> Set[str]:
+        return {"IN_PROGRESS", "DONE"}
+
+
+class DoneState(WorkItemState):
+    @property
+    def name(self) -> str:
+        return "DONE"
+
+    @property
+    def allowed_transitions(self) -> Set[str]:
+        return {"IN_PROGRESS"}  # Reopening a completed item moves it back to IN_PROGRESS
+
+
+class WorkflowStateFactory:
+    """Factory to retrieve state objects based on status strings."""
+
+    _STATES = {
+        "TO_DO": ToDoState(),
+        "IN_PROGRESS": InProgressState(),
+        "REVIEW": ReviewState(),
+        "DONE": DoneState(),
+    }
+
+    @classmethod
+    def get_state(cls, status_name: str) -> WorkItemState:
+        state = cls._STATES.get(status_name.upper())
+        if not state:
+            raise InvalidStateTransitionException(
+                current_status=status_name,
+                target_status="UNKNOWN",
+                reason=f"Status '{status_name}' is not a recognized workflow state.",
+            )
+        return state
+5. Work Item Service Implementation (app/services/work_item_service.py)
+The WorkItemService executes core CRUD operations, handles user assignments, validates hierarchy logic (e.g., Epics vs Stories vs Tasks), and executes workflow transitions using WorkflowStateFactory.
+"""
+Work Item Domain Service implementation handling business logic and lifecycle operations.
+"""
+from typing import Optional, List
+from uuid import UUID
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select, func, update
+from app.models.work_item import WorkItemModel
+from app.models.project import ProjectModel
+from app.schemas.work_item import WorkItemCreate, WorkItemUpdate
+from app.core.exceptions import WorkItemNotFoundException, ScrumDomainException
+from app.services.workflow_state import WorkflowStateFactory
+
+
+class WorkItemService:
+    """Service class for Work Item operations."""
+
+    async def _get_next_ticket_number(self, db: AsyncSession, project_id: UUID) -> str:
+        """Generates the next ticket key (e.g., PROJ-101) for a project."""
+        project_result = await db.execute(select(ProjectModel).where(ProjectModel.id == project_id))
+        project = project_result.scalar_one_or_none()
+        if not project:
+            raise ScrumDomainException(f"Project '{project_id}' not found.")
+
+        # Count total work items created in project to generate ticket key
+        count_result = await db.execute(
+            select(func.count(WorkItemModel.id)).where(WorkItemModel.project_id == project_id)
+        )
+        total_items = count_result.scalar() or 0
+        ticket_number = total_items + 1
+        return f"{project.key}-{ticket_number}"
+
+    async def create_work_item(
+        self, db: AsyncSession, project_id: UUID, schema: WorkItemCreate, creator_id: UUID
+    ) -> WorkItemModel:
+        """Creates a new work item with an auto-generated ticket key."""
+        ticket_key = await self._get_next_ticket_number(db, project_id)
+
+        # Parent ID hierarchy validation if specified
+        if schema.parent_id:
+            parent_result = await db.execute(
+                select(WorkItemModel).where(WorkItemModel.id == schema.parent_id)
+            )
+            parent = parent_result.scalar_one_or_none()
+            if not parent:
+                raise WorkItemNotFoundException(str(schema.parent_id))
+
+        work_item = WorkItemModel(
+            ticket_key=ticket_key,
+            title=schema.title,
+            description=schema.description,
+            item_type=schema.item_type.value,
+            status=schema.status.value,
+            priority=schema.priority.value,
+            story_points=schema.story_points,
+            project_id=project_id,
+            sprint_id=schema.sprint_id,
+            assignee_id=schema.assignee_id,
+            parent_id=schema.parent_id,
+            reporter_id=creator_id,
+        )
+
+        db.add(work_item)
+        await db.commit()
+        await db.refresh(work_item)
+        return work_item
+
+    async def transition_status(
+        self, db: AsyncSession, item_id: UUID, target_status: str, current_user_id: UUID
+    ) -> WorkItemModel:
+        """Executes a validated workflow state transition."""
+        result = await db.execute(select(WorkItemModel).where(WorkItemModel.id == item_id))
+        item = result.scalar_one_or_none()
+        if not item:
+            raise WorkItemNotFoundException(str(item_id))
+
+        # Fetch statuses of all child sub-tasks to enforce child completion guard
+        children_result = await db.execute(
+            select(WorkItemModel.status).where(WorkItemModel.parent_id == item_id)
+        )
+        child_statuses = [r for r in children_result.scalars().all()]
+
+        # Validate transition using State Pattern
+        current_state = WorkflowStateFactory.get_state(item.status)
+        current_state.validate_transition(target_status, child_statuses)
+
+        # Apply state update
+        item.status = target_status
+        await db.commit()
+        await db.refresh(item)
+        return item
+
+    async def assign_user(
+        self, db: AsyncSession, item_id: UUID, assignee_id: Optional[UUID], current_user_id: UUID
+    ) -> WorkItemModel:
+        """Assigns or unassigns a work item."""
+        result = await db.execute(select(WorkItemModel).where(WorkItemModel.id == item_id))
+        item = result.scalar_one_or_none()
+        if not item:
+            raise WorkItemNotFoundException(str(item_id))
+
+        item.assignee_id = assignee_id
+        await db.commit()
+        await db.refresh(item)
+        return item
+6. Sprint & Backlog Management Service (app/services/sprint_service.py)
+The SprintService governs sprint execution lifecycles and product backlog organization.
+Key Domain Rules:
+Single Active Sprint Rule: A project can have at most one sprint with status = 'ACTIVE' at any given time.
+Sprint Completion Rollover: When completing a sprint, all incomplete items (status != 'DONE') must be automatically migrated to either a specified target sprint or back to the unassigned Product Backlog (sprint_id = None).
+Backlog Reordering Algorithm: Backlog items maintain relative position order through position indexing.
+"""
+Sprint Management Service implementation governing sprint cycles and backlog ordering.
+"""
+from typing import Optional, List, Dict
+from uuid import UUID
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select, update, and_
+from app.models.sprint import SprintModel
+from app.models.work_item import WorkItemModel
+from app.schemas.sprint import SprintCreate
+from app.core.exceptions import SprintStateConflictException, ScrumDomainException
+
+
+class SprintService:
+    """Service class for Sprint lifecycle operations."""
+
+    async def create_sprint(
+        self, db: AsyncSession, project_id: UUID, schema: SprintCreate
+    ) -> SprintModel:
+        """Creates a new sprint in PLANNED state."""
+        sprint = SprintModel(
+            name=schema.name,
+            goal=schema.goal,
+            start_date=schema.start_date,
+            end_date=schema.end_date,
+            status="PLANNED",
+            project_id=project_id,
+        )
+        db.add(sprint)
+        await db.commit()
+        await db.refresh(sprint)
+        return sprint
+
+    async def start_sprint(self, db: AsyncSession, sprint_id: UUID, project_id: UUID) -> SprintModel:
+        """Activates a planned sprint. Enforces single active sprint limit."""
+        # Check for existing ACTIVE sprint in project
+        active_check = await db.execute(
+            select(SprintModel).where(
+                and_(SprintModel.project_id == project_id, SprintModel.status == "ACTIVE")
+            )
+        )
+        if active_check.scalar_one_or_none():
+            raise SprintStateConflictException(
+                sprint_id=str(sprint_id),
+                message="Cannot start sprint: another sprint is currently ACTIVE in this project.",
+            )
+
+        # Retrieve target sprint
+        sprint_result = await db.execute(select(SprintModel).where(SprintModel.id == sprint_id))
+        sprint = sprint_result.scalar_one_or_none()
+        if not sprint:
+            raise ScrumDomainException(f"Sprint '{sprint_id}' not found.")
+
+        if sprint.status != "PLANNED":
+            raise SprintStateConflictException(
+                sprint_id=str(sprint_id),
+                message=f"Only PLANNED sprints can be started. Current status: '{sprint.status}'.",
+            )
+
+        sprint.status = "ACTIVE"
+        await db.commit()
+        await db.refresh(sprint)
+        return sprint
+
+    async def complete_sprint(
+        self, db: AsyncSession, sprint_id: UUID, target_sprint_id: Optional[UUID] = None
+    ) -> SprintModel:
+        """Completes an ACTIVE sprint and rolls over uncompleted items."""
+        sprint_result = await db.execute(select(SprintModel).where(SprintModel.id == sprint_id))
+        sprint = sprint_result.scalar_one_or_none()
+        if not sprint or sprint.status != "ACTIVE":
+            raise SprintStateConflictException(
+                sprint_id=str(sprint_id),
+                message="Only ACTIVE sprints can be completed.",
+            )
+
+        # Rollover incomplete items (status != 'DONE')
+        await db.execute(
+            update(WorkItemModel)
+            .where(and_(WorkItemModel.sprint_id == sprint_id, WorkItemModel.status != "DONE"))
+            .values(sprint_id=target_sprint_id)
+        )
+
+        sprint.status = "COMPLETED"
+        await db.commit()
+        await db.refresh(sprint)
+        return sprint
+
+    async def reorder_backlog(
+        self, db: AsyncSession, project_id: UUID, item_order_map: Dict[UUID, int]
+    ) -> None:
+        """Updates display position order of items in product backlog."""
+        for item_id, position in item_order_map.items():
+            await db.execute(
+                update(WorkItemModel)
+                .where(and_(WorkItemModel.id == item_id, WorkItemModel.project_id == project_id))
+                .values(position=position)
+            )
+        await db.commit()
+7. Authentication & Workspace Access Service (app/services/auth_service.py)
+Security management requires robust credential hashing and signed token issuance.
+"""
+Authentication & RBAC Service implementation using bcrypt and PyJWT.
+"""
+from datetime import datetime, timedelta, timezone
+from typing import Optional
+from uuid import UUID
+import jwt
+from passlib.context import CryptContext
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select
+from app.models.user import UserModel
+from app.models.project import ProjectModel
+from app.core.exceptions import ScrumDomainException, PermissionDeniedException
+
+# Security Constants
+SECRET_KEY = "DEVELOPMENT_SECRET_KEY_REPLACE_IN_PRODUCTION"
+ALGORITHM = "HS256"
+ACCESS_TOKEN_EXPIRE_MINUTES = 480  # 8 hours
+
+pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+
+
+class AuthService:
+    """Service class for user authentication and permission validation."""
+
+    @staticmethod
+    def hash_password(password: str) -> str:
+        """Generates bcrypt password hash."""
+        return pwd_context.hash(password)
+
+    @staticmethod
+    def verify_password(plain_password: str, hashed_password: str) -> bool:
+        """Verifies plain password against hash."""
+        return pwd_context.verify(plain_password, hashed_password)
+
+    @staticmethod
+    def create_access_token(user_id: UUID, role: str) -> str:
+        """Issues signed JWT access token."""
+        expires_delta = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
+        expire = datetime.now(timezone.utc) + expires_delta
+        to_encode = {"sub": str(user_id), "role": role, "exp": expire}
+        return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
+
+    async def authenticate_user(
+        self, db: AsyncSession, email: str, password: str
+    ) -> Optional[UserModel]:
+        """Validates credentials and returns user model."""
+        result = await db.execute(select(UserModel).where(UserModel.email == email))
+        user = result.scalar_one_or_none()
+        if not user or not self.verify_password(password, user.password_hash):
+            return None
+        return user
+
+    @staticmethod
+    def validate_role_permission(user_role: str, required_roles: list[str]) -> None:
+        """Enforces Role-Based Access Control (RBAC)."""
+        if user_role not in required_roles:
+            raise PermissionDeniedException(
+                user_id="CURRENT_USER",
+                required_role=",".join(required_roles),
+                action="EXECUTE_OPERATION",
+            )
+8. FastAPI API Route Handlers & Dependency Injection
+API route handlers (app/api/v1/) use FastAPI dependency injection to obtain database sessions and invoke service classes.
+"""
+FastAPI Route Handlers for Work Items demonstrating Service Injection.
+"""
+from uuid import UUID
+from fastapi import APIRouter, Depends, status
+from sqlalchemy.ext.asyncio import AsyncSession
+from app.core.database import get_db
+from app.schemas.work_item import WorkItemCreate, WorkItemResponse, WorkItemStatusUpdate
+from app.services.work_item_service import WorkItemService
+
+router = APIRouter(prefix="/projects/{project_id}/work-items", tags=["Work Items"])
+work_item_service = WorkItemService()
+
+
+# Mock Current User Dependency
+async def get_current_user_id() -> UUID:
+    return UUID("11111111-1111-1111-1111-111111111111")
+
+
+@router.post("", response_model=WorkItemResponse, status_code=status.HTTP_201_CREATED)
+async def create_work_item(
+    project_id: UUID,
+    schema: WorkItemCreate,
+    db: AsyncSession = Depends(get_db),
+    current_user_id: UUID = Depends(get_current_user_id),
+):
+    """Creates a new work item inside a project."""
+    return await work_item_service.create_work_item(
+        db=db, project_id=project_id, schema=schema, creator_id=current_user_id
+    )
+
+
+@router.patch("/{item_id}/status", response_model=WorkItemResponse)
+async def transition_work_item_status(
+    project_id: UUID,
+    item_id: UUID,
+    schema: WorkItemStatusUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user_id: UUID = Depends(get_current_user_id),
+):
+    """Executes a state transition on a work item."""
+    return await work_item_service.transition_status(
+        db=db, item_id=item_id, target_status=schema.status.value, current_user_id=current_user_id
+    )
+9. Developer Implementation Checklist & Testing Plan
+9.1 Developer Phase 2 Checklist
+[ ] Create app/core/exceptions.py containing domain exception classes.
+[ ] Register exception handlers in app/core/error_handlers.py and attach to main FastAPI app in main.py.
+[ ] Implement workflow state machine in app/services/workflow_state.py.
+[ ] Build WorkItemService in app/services/work_item_service.py with CRUD and transition rules.
+[ ] Build SprintService in app/services/sprint_service.py enforcing active sprint limits and item rollover logic.
+[ ] Implement password hashing and JWT token handlers in app/services/auth_service.py.
+[ ] Wire API routes in app/api/v1/work_items.py and app/api/v1/sprints.py.
+9.2 Unit Testing Strategy (tests/test_services.py)
+Using pytest and pytest-asyncio, write test coverage for service domain logic:
+"""
+Unit tests for WorkItemService and State Machine Transitions.
+"""
+import pytest
+from app.services.workflow_state import WorkflowStateFactory
+from app.core.exceptions import InvalidStateTransitionException
+
+
+def test_valid_state_transitions():
+    """Verify legitimate workflow transitions succeed."""
+    to_do_state = WorkflowStateFactory.get_state("TO_DO")
+    to_do_state.validate_transition("IN_PROGRESS", child_statuses=[])
+
+    in_progress_state = WorkflowStateFactory.get_state("IN_PROGRESS")
+    in_progress_state.validate_transition("REVIEW", child_statuses=[])
+
+
+def test_invalid_state_transition_throws_exception():
+    """Verify invalid jumps raise InvalidStateTransitionException."""
+    review_state = WorkflowStateFactory.get_state("REVIEW")
+    with pytest.raises(InvalidStateTransitionException):
+        review_state.validate_transition("TO_DO", child_statuses=[])
+
+
+def test_child_completion_guard_prevents_done():
+    """Verify item cannot move to DONE if child items remain incomplete."""
+    in_progress_state = WorkflowStateFactory.get_state("IN_PROGRESS")
+    with pytest.raises(InvalidStateTransitionException):
+        in_progress_state.validate_transition("DONE", child_statuses=["IN_PROGRESS", "DONE"])
