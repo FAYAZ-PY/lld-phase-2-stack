@@ -75,3 +75,20 @@ class InvalidWorkflowTransitionTests(unittest.TestCase):
             "not a recognized workflow state",
             context.exception.details["reason"],
         )
+
+    def test_prevents_completion_with_incomplete_children(self) -> None:
+        state = WorkflowStateFactory.get_state("IN_PROGRESS")
+
+        with self.assertRaises(InvalidStateTransitionException) as context:
+            state.validate_transition(
+                "DONE",
+                child_statuses=["DONE", "IN_PROGRESS", "TO_DO"],
+            )
+
+        exception = context.exception
+        self.assertEqual(exception.details["current_status"], "IN_PROGRESS")
+        self.assertEqual(exception.details["target_status"], "DONE")
+        self.assertIn(
+            "2 child sub-tasks remain incomplete",
+            exception.details["reason"],
+        )
