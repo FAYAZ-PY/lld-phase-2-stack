@@ -145,3 +145,37 @@ class SprintLifecycleTests(unittest.TestCase):
         import asyncio
 
         asyncio.run(run_test())
+
+    def test_rejects_start_when_target_sprint_is_not_planned(self) -> None:
+        async def run_test():
+            project_id = UUID("11111111-1111-1111-1111-111111111111")
+            sprint_id = UUID("33333333-3333-3333-3333-333333333333")
+            target_sprint = type(
+                "Sprint",
+                (),
+                {"id": sprint_id, "project_id": project_id, "status": "COMPLETED"},
+            )()
+            db = SprintStartAsyncSession(
+                active_sprint=None,
+                target_sprint=target_sprint,
+            )
+
+            with self.assertRaises(SprintStateConflictException) as context:
+                await SprintService().start_sprint(
+                    db=db,
+                    sprint_id=sprint_id,
+                    project_id=project_id,
+                )
+
+            self.assertIn("Current status: 'COMPLETED'", str(context.exception))
+            self.assertEqual(
+                context.exception.details,
+                {"sprint_id": str(sprint_id)},
+            )
+            self.assertEqual(db.execute_count, 2)
+            self.assertFalse(db.committed)
+            self.assertIsNone(db.refreshed)
+
+        import asyncio
+
+        asyncio.run(run_test())
