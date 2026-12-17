@@ -22,9 +22,10 @@ class FakeScalarResult:
 
 
 class FakeAsyncSession:
-    def __init__(self, project, item_count):
+    def __init__(self, project, item_count, parent=None):
         self.project = project
         self.item_count = item_count
+        self.parent = parent
         self.execute_count = 0
         self.added = None
         self.committed = False
@@ -34,7 +35,9 @@ class FakeAsyncSession:
         self.execute_count += 1
         if self.execute_count == 1:
             return FakeScalarResult(self.project)
-        return FakeScalarResult(self.item_count)
+        if self.execute_count == 2:
+            return FakeScalarResult(self.item_count)
+        return FakeScalarResult(self.parent)
 
     def add(self, item):
         self.added = item
@@ -79,6 +82,44 @@ class WorkItemCreationTests(unittest.TestCase):
             self.assertEqual(item.story_points, 5)
             self.assertEqual(item.project_id, project_id)
             self.assertEqual(item.reporter_id, creator_id)
+            self.assertIs(db.added, item)
+            self.assertTrue(db.committed)
+            self.assertIs(db.refreshed, item)
+
+        import asyncio
+
+        asyncio.run(run_test())
+
+    def test_creates_item_with_existing_parent(self):
+        async def run_test():
+            project_id = UUID("11111111-1111-1111-1111-111111111111")
+            creator_id = UUID("22222222-2222-2222-2222-222222222222")
+            parent_id = UUID("33333333-3333-3333-3333-333333333333")
+
+            project = type("Project", (), {"key": "PROJ"})()
+            parent = type("ParentWorkItem", (), {"id": parent_id})()
+            db = FakeAsyncSession(
+                project=project,
+                item_count=4,
+                parent=parent,
+            )
+            schema = WorkItemCreate(
+                title="Implement parented task",
+                item_type=WorkItemType.TASK,
+                status=WorkItemStatus.TO_DO,
+                priority=WorkItemPriority.MEDIUM,
+                parent_id=parent_id,
+            )
+
+            item = await WorkItemService().create_work_item(
+                db=db,
+                project_id=project_id,
+                schema=schema,
+                creator_id=creator_id,
+            )
+
+            self.assertEqual(item.ticket_key, "PROJ-5")
+            self.assertEqual(item.parent_id, parent_id)
             self.assertIs(db.added, item)
             self.assertTrue(db.committed)
             self.assertIs(db.refreshed, item)
