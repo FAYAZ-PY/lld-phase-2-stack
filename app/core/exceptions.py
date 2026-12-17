@@ -18,3 +18,22 @@ class WorkItemNotFoundException(ScrumDomainException):
             message=f"Work item with ID '{work_item_id}' was not found.",
             details={"work_item_id": work_item_id},
         )
+
+
+class InvalidStateTransitionException(ScrumDomainException):
+    """Raised when a work item status transition violates workflow rules."""
+
+    def __init__(
+        self, current_status: str, target_status: str, reason: str
+    ) -> None:
+        super().__init__(
+            message=(
+                f"Cannot transition from '{current_status}' to '{target_status}': "
+                f"{reason}"
+            ),
+            details={
+                "current_status": current_status,
+                "target_status": target_status,
+                "reason": reason,
+            },
+        )

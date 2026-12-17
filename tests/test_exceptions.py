@@ -5,7 +5,11 @@ import unittest
 from fastapi import FastAPI, Request
 
 from app.core.error_handlers import register_exception_handlers
-from app.core.exceptions import ScrumDomainException, WorkItemNotFoundException
+from app.core.exceptions import (
+    InvalidStateTransitionException,
+    ScrumDomainException,
+    WorkItemNotFoundException,
+)
 
 
 class ScrumDomainExceptionTests(unittest.TestCase):
@@ -40,5 +44,36 @@ class WorkItemNotFoundHandlerTests(unittest.TestCase):
                 "error": "NOT_FOUND",
                 "message": "Work item with ID 'WI-1' was not found.",
                 "details": {"work_item_id": "WI-1"},
+            },
+        )
+
+
+class InvalidStateTransitionHandlerTests(unittest.TestCase):
+    def test_returns_invalid_state_transition_response(self) -> None:
+        app = FastAPI()
+        register_exception_handlers(app)
+        exception = InvalidStateTransitionException(
+            current_status="TO_DO",
+            target_status="REVIEW",
+            reason="REVIEW requires starting the item from IN_PROGRESS.",
+        )
+        handler = app.exception_handlers[InvalidStateTransitionException]
+
+        response = asyncio.run(handler(Request({"type": "http"}), exception))
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(
+            json.loads(response.body),
+            {
+                "error": "INVALID_STATE_TRANSITION",
+                "message": (
+                    "Cannot transition from 'TO_DO' to 'REVIEW': "
+                    "REVIEW requires starting the item from IN_PROGRESS."
+                ),
+                "details": {
+                    "current_status": "TO_DO",
+                    "target_status": "REVIEW",
+                    "reason": "REVIEW requires starting the item from IN_PROGRESS.",
+                },
             },
         )

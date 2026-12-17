@@ -1,7 +1,10 @@
 from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
 
-from app.core.exceptions import WorkItemNotFoundException
+from app.core.exceptions import (
+    InvalidStateTransitionException,
+    WorkItemNotFoundException,
+)
 
 
 def register_exception_handlers(app: FastAPI) -> None:
@@ -14,6 +17,20 @@ def register_exception_handlers(app: FastAPI) -> None:
             status_code=status.HTTP_404_NOT_FOUND,
             content={
                 "error": "NOT_FOUND",
+                "message": exc.message,
+                "details": exc.details,
+            },
+        )
+
+    @app.exception_handler(InvalidStateTransitionException)
+    async def invalid_transition_handler(
+        _request: Request, exc: InvalidStateTransitionException
+    ) -> JSONResponse:
+        del _request
+        return JSONResponse(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            content={
+                "error": "INVALID_STATE_TRANSITION",
                 "message": exc.message,
                 "details": exc.details,
             },
