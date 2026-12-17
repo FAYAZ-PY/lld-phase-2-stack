@@ -8,6 +8,7 @@ from app.core.error_handlers import register_exception_handlers
 from app.core.exceptions import (
     InvalidStateTransitionException,
     ScrumDomainException,
+    SprintStateConflictException,
     WorkItemNotFoundException,
 )
 
@@ -74,6 +75,34 @@ class InvalidStateTransitionHandlerTests(unittest.TestCase):
                     "current_status": "TO_DO",
                     "target_status": "REVIEW",
                     "reason": "REVIEW requires starting the item from IN_PROGRESS.",
+                },
+            },
+        )
+
+
+class SprintStateConflictHandlerTests(unittest.TestCase):
+    def test_returns_sprint_state_conflict_response(self) -> None:
+        app = FastAPI()
+        register_exception_handlers(app)
+        exception = SprintStateConflictException(
+            sprint_id="SPR-1",
+            message="Cannot start sprint: another sprint is currently ACTIVE.",
+        )
+        handler = app.exception_handlers[SprintStateConflictException]
+
+        response = asyncio.run(handler(Request({"type": "http"}), exception))
+
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(
+            json.loads(response.body),
+            {
+                "error": "SPRINT_STATE_CONFLICT",
+                "message": (
+                    "Sprint state error for sprint 'SPR-1': "
+                    "Cannot start sprint: another sprint is currently ACTIVE."
+                ),
+                "details": {
+                    "sprint_id": "SPR-1",
                 },
             },
         )

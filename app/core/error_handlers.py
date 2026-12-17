@@ -3,6 +3,7 @@ from fastapi.responses import JSONResponse
 
 from app.core.exceptions import (
     InvalidStateTransitionException,
+    SprintStateConflictException,
     WorkItemNotFoundException,
 )
 
@@ -31,6 +32,20 @@ def register_exception_handlers(app: FastAPI) -> None:
             status_code=status.HTTP_400_BAD_REQUEST,
             content={
                 "error": "INVALID_STATE_TRANSITION",
+                "message": exc.message,
+                "details": exc.details,
+            },
+        )
+
+    @app.exception_handler(SprintStateConflictException)
+    async def sprint_conflict_handler(
+        _request: Request, exc: SprintStateConflictException
+    ) -> JSONResponse:
+        del _request
+        return JSONResponse(
+            status_code=status.HTTP_409_CONFLICT,
+            content={
+                "error": "SPRINT_STATE_CONFLICT",
                 "message": exc.message,
                 "details": exc.details,
             },

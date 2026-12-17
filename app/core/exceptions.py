@@ -37,3 +37,13 @@ class InvalidStateTransitionException(ScrumDomainException):
                 "reason": reason,
             },
         )
+
+
+class SprintStateConflictException(ScrumDomainException):
+    """Raised when a sprint operation conflicts with its lifecycle state."""
+
+    def __init__(self, sprint_id: str, message: str) -> None:
+        super().__init__(
+            message=f"Sprint state error for sprint '{sprint_id}': {message}",
+            details={"sprint_id": sprint_id},
+        )
