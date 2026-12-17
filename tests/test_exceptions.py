@@ -1,6 +1,11 @@
+import asyncio
+import json
 import unittest
 
-from app.core.exceptions import ScrumDomainException
+from fastapi import FastAPI, Request
+
+from app.core.error_handlers import register_exception_handlers
+from app.core.exceptions import ScrumDomainException, WorkItemNotFoundException
 
 
 class ScrumDomainExceptionTests(unittest.TestCase):
@@ -17,3 +22,23 @@ class ScrumDomainExceptionTests(unittest.TestCase):
         exception = ScrumDomainException("Domain error")
 
         self.assertEqual(exception.details, {})
+
+
+class WorkItemNotFoundHandlerTests(unittest.TestCase):
+    def test_returns_not_found_response(self) -> None:
+        app = FastAPI()
+        register_exception_handlers(app)
+        exception = WorkItemNotFoundException("WI-1")
+        handler = app.exception_handlers[WorkItemNotFoundException]
+
+        response = asyncio.run(handler(Request({"type": "http"}), exception))
+
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(
+            json.loads(response.body),
+            {
+                "error": "NOT_FOUND",
+                "message": "Work item with ID 'WI-1' was not found.",
+                "details": {"work_item_id": "WI-1"},
+            },
+        )
