@@ -1,0 +1,88 @@
+import unittest
+from uuid import UUID
+
+from app.schemas.work_item import (
+    WorkItemCreate,
+    WorkItemPriority,
+    WorkItemStatus,
+    WorkItemType,
+)
+from app.services.work_item_service import WorkItemService
+
+
+class FakeScalarResult:
+    def __init__(self, value):
+        self.value = value
+
+    def scalar_one_or_none(self):
+        return self.value
+
+    def scalar(self):
+        return self.value
+
+
+class FakeAsyncSession:
+    def __init__(self, project, item_count):
+        self.project = project
+        self.item_count = item_count
+        self.execute_count = 0
+        self.added = None
+        self.committed = False
+        self.refreshed = None
+
+    async def execute(self, _statement):
+        self.execute_count += 1
+        if self.execute_count == 1:
+            return FakeScalarResult(self.project)
+        return FakeScalarResult(self.item_count)
+
+    def add(self, item):
+        self.added = item
+
+    async def commit(self):
+        self.committed = True
+
+    async def refresh(self, item):
+        self.refreshed = item
+
+
+class WorkItemCreationTests(unittest.TestCase):
+    def test_creates_next_project_ticket_key_and_persists_fields(self):
+        async def run_test():
+            project_id = UUID("11111111-1111-1111-1111-111111111111")
+            creator_id = UUID("22222222-2222-2222-2222-222222222222")
+
+            project = type("Project", (), {"key": "PROJ"})()
+            db = FakeAsyncSession(project=project, item_count=100)
+            schema = WorkItemCreate(
+                title="Implement backlog creation",
+                description="Create work items from the LLD",
+                item_type=WorkItemType.STORY,
+                status=WorkItemStatus.TO_DO,
+                priority=WorkItemPriority.HIGH,
+                story_points=5,
+            )
+
+            item = await WorkItemService().create_work_item(
+                db=db,
+                project_id=project_id,
+                schema=schema,
+                creator_id=creator_id,
+            )
+
+            self.assertEqual(item.ticket_key, "PROJ-101")
+            self.assertEqual(item.title, "Implement backlog creation")
+            self.assertEqual(item.description, "Create work items from the LLD")
+            self.assertEqual(item.item_type, "STORY")
+            self.assertEqual(item.status, "TO_DO")
+            self.assertEqual(item.priority, "HIGH")
+            self.assertEqual(item.story_points, 5)
+            self.assertEqual(item.project_id, project_id)
+            self.assertEqual(item.reporter_id, creator_id)
+            self.assertIs(db.added, item)
+            self.assertTrue(db.committed)
+            self.assertIs(db.refreshed, item)
+
+        import asyncio
+
+        asyncio.run(run_test())
