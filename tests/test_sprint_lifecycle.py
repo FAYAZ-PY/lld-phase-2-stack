@@ -22,6 +22,33 @@ class SprintAsyncSession:
         self.refreshed = sprint
 
 
+class SprintQueryResult:
+    def __init__(self, value):
+        self.value = value
+
+    def scalar_one_or_none(self):
+        return self.value
+
+
+class SprintStartAsyncSession:
+    def __init__(self, active_sprint, target_sprint):
+        self.results = [active_sprint, target_sprint]
+        self.execute_count = 0
+        self.committed = False
+        self.refreshed = None
+
+    async def execute(self, _statement):
+        result = SprintQueryResult(self.results[self.execute_count])
+        self.execute_count += 1
+        return result
+
+    async def commit(self):
+        self.committed = True
+
+    async def refresh(self, sprint):
+        self.refreshed = sprint
+
+
 class SprintLifecycleTests(unittest.TestCase):
     def test_creates_planned_sprint(self) -> None:
         async def run_test():
@@ -49,6 +76,36 @@ class SprintLifecycleTests(unittest.TestCase):
             self.assertIs(db.added, sprint)
             self.assertTrue(db.committed)
             self.assertIs(db.refreshed, sprint)
+
+        import asyncio
+
+        asyncio.run(run_test())
+
+    def test_starts_planned_sprint_when_project_has_no_active_sprint(self) -> None:
+        async def run_test():
+            project_id = UUID("11111111-1111-1111-1111-111111111111")
+            sprint_id = UUID("22222222-2222-2222-2222-222222222222")
+            target_sprint = type(
+                "Sprint",
+                (),
+                {"id": sprint_id, "project_id": project_id, "status": "PLANNED"},
+            )()
+            db = SprintStartAsyncSession(
+                active_sprint=None,
+                target_sprint=target_sprint,
+            )
+
+            sprint = await SprintService().start_sprint(
+                db=db,
+                sprint_id=sprint_id,
+                project_id=project_id,
+            )
+
+            self.assertEqual(db.execute_count, 2)
+            self.assertEqual(sprint.status, "ACTIVE")
+            self.assertTrue(db.committed)
+            self.assertIs(db.refreshed, target_sprint)
+            self.assertIs(sprint, target_sprint)
 
         import asyncio
 
