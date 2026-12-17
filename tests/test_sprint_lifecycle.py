@@ -226,3 +226,31 @@ class SprintLifecycleTests(unittest.TestCase):
         import asyncio
 
         asyncio.run(run_test())
+
+    def test_rolls_unfinished_items_into_target_sprint(self) -> None:
+        async def run_test():
+            sprint_id = UUID("44444444-4444-4444-4444-444444444444")
+            target_sprint_id = UUID("55555555-5555-5555-5555-555555555555")
+            sprint = type(
+                "Sprint",
+                (),
+                {"id": sprint_id, "status": "ACTIVE"},
+            )()
+            db = SprintCompleteAsyncSession(sprint)
+
+            completed = await SprintService().complete_sprint(
+                db=db,
+                sprint_id=sprint_id,
+                target_sprint_id=target_sprint_id,
+            )
+
+            self.assertEqual(len(db.statements), 2)
+            rollover_params = db.statements[1].compile().params
+            self.assertIn(target_sprint_id, rollover_params.values())
+            self.assertEqual(completed.status, "COMPLETED")
+            self.assertTrue(db.committed)
+            self.assertIs(db.refreshed, sprint)
+
+        import asyncio
+
+        asyncio.run(run_test())
