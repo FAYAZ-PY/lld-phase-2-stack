@@ -254,3 +254,32 @@ class SprintLifecycleTests(unittest.TestCase):
         import asyncio
 
         asyncio.run(run_test())
+
+    def test_rollover_update_excludes_completed_work_items(self) -> None:
+        async def run_test():
+            sprint_id = UUID("44444444-4444-4444-4444-444444444444")
+            target_sprint_id = UUID("55555555-5555-5555-5555-555555555555")
+            sprint = type(
+                "Sprint",
+                (),
+                {"id": sprint_id, "status": "ACTIVE"},
+            )()
+            db = SprintCompleteAsyncSession(sprint)
+
+            await SprintService().complete_sprint(
+                db=db,
+                sprint_id=sprint_id,
+                target_sprint_id=target_sprint_id,
+            )
+
+            rollover_statement = db.statements[1]
+            compiled = rollover_statement.compile()
+
+            self.assertIn("work_items.status !=", str(compiled))
+            self.assertIn("DONE", compiled.params.values())
+            self.assertIn(sprint_id, compiled.params.values())
+            self.assertIn(target_sprint_id, compiled.params.values())
+
+        import asyncio
+
+        asyncio.run(run_test())
