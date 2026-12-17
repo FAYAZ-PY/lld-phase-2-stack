@@ -116,3 +116,21 @@ class BacklogReorderingTests(unittest.TestCase):
         import asyncio
 
         asyncio.run(run_test())
+
+    def test_accepts_empty_position_map_without_item_updates(self) -> None:
+        async def run_test():
+            project_id = UUID("11111111-1111-1111-1111-111111111111")
+            db = BacklogReorderAsyncSession()
+
+            await SprintService().reorder_backlog(
+                db=db,
+                project_id=project_id,
+                item_order_map={},
+            )
+
+            self.assertEqual(db.statements, [])
+            self.assertTrue(db.committed)
+
+        import asyncio
+
+        asyncio.run(run_test())
