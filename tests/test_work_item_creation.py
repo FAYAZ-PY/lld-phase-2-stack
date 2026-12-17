@@ -1,6 +1,7 @@
 import unittest
 from uuid import UUID
 
+from app.core.exceptions import WorkItemNotFoundException
 from app.schemas.work_item import (
     WorkItemCreate,
     WorkItemPriority,
@@ -123,6 +124,46 @@ class WorkItemCreationTests(unittest.TestCase):
             self.assertIs(db.added, item)
             self.assertTrue(db.committed)
             self.assertIs(db.refreshed, item)
+
+        import asyncio
+
+        asyncio.run(run_test())
+
+    def test_rejects_creation_with_missing_parent(self):
+        async def run_test():
+            project_id = UUID("11111111-1111-1111-1111-111111111111")
+            creator_id = UUID("22222222-2222-2222-2222-222222222222")
+            missing_parent_id = UUID("44444444-4444-4444-4444-444444444444")
+
+            project = type("Project", (), {"key": "PROJ"})()
+            db = FakeAsyncSession(
+                project=project,
+                item_count=4,
+                parent=None,
+            )
+            schema = WorkItemCreate(
+                title="Task with missing parent",
+                item_type=WorkItemType.TASK,
+                status=WorkItemStatus.TO_DO,
+                priority=WorkItemPriority.MEDIUM,
+                parent_id=missing_parent_id,
+            )
+
+            with self.assertRaises(WorkItemNotFoundException) as context:
+                await WorkItemService().create_work_item(
+                    db=db,
+                    project_id=project_id,
+                    schema=schema,
+                    creator_id=creator_id,
+                )
+
+            self.assertEqual(
+                context.exception.details,
+                {"work_item_id": str(missing_parent_id)},
+            )
+            self.assertIsNone(db.added)
+            self.assertFalse(db.committed)
+            self.assertIsNone(db.refreshed)
 
         import asyncio
 
