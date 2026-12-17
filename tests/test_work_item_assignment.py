@@ -59,3 +59,36 @@ class WorkItemAssignmentTests(unittest.TestCase):
         import asyncio
 
         asyncio.run(run_test())
+
+    def test_unassigns_existing_work_item(self) -> None:
+        async def run_test():
+            item_id = UUID("11111111-1111-1111-1111-111111111111")
+            existing_assignee_id = UUID(
+                "22222222-2222-2222-2222-222222222222"
+            )
+            current_user_id = UUID(
+                "33333333-3333-3333-3333-333333333333"
+            )
+            item = type(
+                "WorkItem",
+                (),
+                {"id": item_id, "assignee_id": existing_assignee_id},
+            )()
+            db = AssignmentAsyncSession(item)
+
+            updated = await WorkItemService().assign_user(
+                db=db,
+                item_id=item_id,
+                assignee_id=None,
+                current_user_id=current_user_id,
+            )
+
+            self.assertEqual(db.execute_count, 1)
+            self.assertIsNone(updated.assignee_id)
+            self.assertTrue(db.committed)
+            self.assertIs(db.refreshed, item)
+            self.assertIs(updated, item)
+
+        import asyncio
+
+        asyncio.run(run_test())
