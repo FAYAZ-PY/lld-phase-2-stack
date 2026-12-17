@@ -2,6 +2,7 @@ import unittest
 from datetime import date
 from uuid import UUID
 
+from app.core.exceptions import SprintStateConflictException
 from app.schemas.sprint import SprintCreate
 from app.services.sprint_service import SprintService
 
@@ -106,6 +107,40 @@ class SprintLifecycleTests(unittest.TestCase):
             self.assertTrue(db.committed)
             self.assertIs(db.refreshed, target_sprint)
             self.assertIs(sprint, target_sprint)
+
+        import asyncio
+
+        asyncio.run(run_test())
+
+    def test_rejects_start_when_project_already_has_active_sprint(self) -> None:
+        async def run_test():
+            project_id = UUID("11111111-1111-1111-1111-111111111111")
+            sprint_id = UUID("22222222-2222-2222-2222-222222222222")
+            active_sprint = type(
+                "Sprint",
+                (),
+                {"status": "ACTIVE", "project_id": project_id},
+            )()
+            db = SprintStartAsyncSession(
+                active_sprint=active_sprint,
+                target_sprint=None,
+            )
+
+            with self.assertRaises(SprintStateConflictException) as context:
+                await SprintService().start_sprint(
+                    db=db,
+                    sprint_id=sprint_id,
+                    project_id=project_id,
+                )
+
+            self.assertIn("another sprint is currently ACTIVE", str(context.exception))
+            self.assertEqual(
+                context.exception.details,
+                {"sprint_id": str(sprint_id)},
+            )
+            self.assertEqual(db.execute_count, 1)
+            self.assertFalse(db.committed)
+            self.assertIsNone(db.refreshed)
 
         import asyncio
 
