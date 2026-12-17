@@ -1,7 +1,7 @@
 import unittest
 from uuid import UUID
 
-from app.core.exceptions import WorkItemNotFoundException
+from app.core.exceptions import ScrumDomainException, WorkItemNotFoundException
 from app.schemas.work_item import (
     WorkItemCreate,
     WorkItemPriority,
@@ -161,6 +161,39 @@ class WorkItemCreationTests(unittest.TestCase):
                 context.exception.details,
                 {"work_item_id": str(missing_parent_id)},
             )
+            self.assertIsNone(db.added)
+            self.assertFalse(db.committed)
+            self.assertIsNone(db.refreshed)
+
+        import asyncio
+
+        asyncio.run(run_test())
+
+    def test_rejects_creation_with_missing_project(self):
+        async def run_test():
+            project_id = UUID("55555555-5555-5555-5555-555555555555")
+            creator_id = UUID("22222222-2222-2222-2222-222222222222")
+            db = FakeAsyncSession(
+                project=None,
+                item_count=0,
+            )
+            schema = WorkItemCreate(
+                title="Task in missing project",
+                item_type=WorkItemType.TASK,
+                status=WorkItemStatus.TO_DO,
+                priority=WorkItemPriority.MEDIUM,
+            )
+
+            with self.assertRaises(ScrumDomainException) as context:
+                await WorkItemService().create_work_item(
+                    db=db,
+                    project_id=project_id,
+                    schema=schema,
+                    creator_id=creator_id,
+                )
+
+            self.assertIn(str(project_id), str(context.exception))
+            self.assertIn("not found", str(context.exception))
             self.assertIsNone(db.added)
             self.assertFalse(db.committed)
             self.assertIsNone(db.refreshed)
