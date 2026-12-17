@@ -58,3 +58,20 @@ class InvalidWorkflowTransitionTests(unittest.TestCase):
                     context.exception.details["target_status"],
                     target_status,
                 )
+
+    def test_rejects_unrecognized_current_status(self) -> None:
+        with self.assertRaises(InvalidStateTransitionException) as context:
+            WorkflowStateFactory.get_state("BLOCKED")
+
+        self.assertEqual(
+            context.exception.details["current_status"],
+            "BLOCKED",
+        )
+        self.assertEqual(
+            context.exception.details["target_status"],
+            "UNKNOWN",
+        )
+        self.assertIn(
+            "not a recognized workflow state",
+            context.exception.details["reason"],
+        )
