@@ -3,6 +3,7 @@ from fastapi.responses import JSONResponse
 
 from app.core.exceptions import (
     InvalidStateTransitionException,
+    PermissionDeniedException,
     SprintStateConflictException,
     WorkItemNotFoundException,
 )
@@ -46,6 +47,20 @@ def register_exception_handlers(app: FastAPI) -> None:
             status_code=status.HTTP_409_CONFLICT,
             content={
                 "error": "SPRINT_STATE_CONFLICT",
+                "message": exc.message,
+                "details": exc.details,
+            },
+        )
+
+    @app.exception_handler(PermissionDeniedException)
+    async def permission_denied_handler(
+        _request: Request, exc: PermissionDeniedException
+    ) -> JSONResponse:
+        del _request
+        return JSONResponse(
+            status_code=status.HTTP_403_FORBIDDEN,
+            content={
+                "error": "PERMISSION_DENIED",
                 "message": exc.message,
                 "details": exc.details,
             },

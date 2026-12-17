@@ -7,6 +7,7 @@ from fastapi import FastAPI, Request
 from app.core.error_handlers import register_exception_handlers
 from app.core.exceptions import (
     InvalidStateTransitionException,
+    PermissionDeniedException,
     ScrumDomainException,
     SprintStateConflictException,
     WorkItemNotFoundException,
@@ -103,6 +104,37 @@ class SprintStateConflictHandlerTests(unittest.TestCase):
                 ),
                 "details": {
                     "sprint_id": "SPR-1",
+                },
+            },
+        )
+
+
+class PermissionDeniedHandlerTests(unittest.TestCase):
+    def test_returns_permission_denied_response(self) -> None:
+        app = FastAPI()
+        register_exception_handlers(app)
+        exception = PermissionDeniedException(
+            user_id="USR-1",
+            required_role="PRODUCT_OWNER",
+            action="complete sprint",
+        )
+        handler = app.exception_handlers[PermissionDeniedException]
+
+        response = asyncio.run(handler(Request({"type": "http"}), exception))
+
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(
+            json.loads(response.body),
+            {
+                "error": "PERMISSION_DENIED",
+                "message": (
+                    "User 'USR-1' lacks required role 'PRODUCT_OWNER' "
+                    "to perform 'complete sprint'."
+                ),
+                "details": {
+                    "user_id": "USR-1",
+                    "required_role": "PRODUCT_OWNER",
+                    "action": "complete sprint",
                 },
             },
         )

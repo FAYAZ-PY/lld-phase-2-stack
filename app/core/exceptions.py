@@ -47,3 +47,20 @@ class SprintStateConflictException(ScrumDomainException):
             message=f"Sprint state error for sprint '{sprint_id}': {message}",
             details={"sprint_id": sprint_id},
         )
+
+
+class PermissionDeniedException(ScrumDomainException):
+    """Raised when a user lacks the required role for an action."""
+
+    def __init__(self, user_id: str, required_role: str, action: str) -> None:
+        super().__init__(
+            message=(
+                f"User '{user_id}' lacks required role '{required_role}' "
+                f"to perform '{action}'."
+            ),
+            details={
+                "user_id": user_id,
+                "required_role": required_role,
+                "action": action,
+            },
+        )
