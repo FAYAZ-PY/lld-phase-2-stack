@@ -138,3 +138,26 @@ class PermissionDeniedHandlerTests(unittest.TestCase):
                 },
             },
         )
+
+
+class GenericDomainExceptionHandlerTests(unittest.TestCase):
+    def test_returns_generic_domain_error_response(self) -> None:
+        app = FastAPI()
+        register_exception_handlers(app)
+        exception = ScrumDomainException(
+            "Project configuration is invalid",
+            {"project_id": "PRJ-1"},
+        )
+        handler = app.exception_handlers[ScrumDomainException]
+
+        response = asyncio.run(handler(Request({"type": "http"}), exception))
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(
+            json.loads(response.body),
+            {
+                "error": "DOMAIN_ERROR",
+                "message": "Project configuration is invalid",
+                "details": {"project_id": "PRJ-1"},
+            },
+        )

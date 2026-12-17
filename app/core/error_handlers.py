@@ -4,6 +4,7 @@ from fastapi.responses import JSONResponse
 from app.core.exceptions import (
     InvalidStateTransitionException,
     PermissionDeniedException,
+    ScrumDomainException,
     SprintStateConflictException,
     WorkItemNotFoundException,
 )
@@ -61,6 +62,20 @@ def register_exception_handlers(app: FastAPI) -> None:
             status_code=status.HTTP_403_FORBIDDEN,
             content={
                 "error": "PERMISSION_DENIED",
+                "message": exc.message,
+                "details": exc.details,
+            },
+        )
+
+    @app.exception_handler(ScrumDomainException)
+    async def generic_domain_exception_handler(
+        _request: Request, exc: ScrumDomainException
+    ) -> JSONResponse:
+        del _request
+        return JSONResponse(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            content={
+                "error": "DOMAIN_ERROR",
                 "message": exc.message,
                 "details": exc.details,
             },
