@@ -1,5 +1,6 @@
 import unittest
 
+from app.core.exceptions import InvalidStateTransitionException
 from app.services.workflow_state import WorkflowStateFactory
 
 
@@ -23,3 +24,37 @@ class ValidWorkflowTransitionTests(unittest.TestCase):
             ):
                 state = WorkflowStateFactory.get_state(current_status)
                 state.validate_transition(target_status, child_statuses=[])
+
+
+class InvalidWorkflowTransitionTests(unittest.TestCase):
+    def test_rejects_transitions_not_defined_for_current_state(self) -> None:
+        invalid_transitions = (
+            ("TO_DO", "REVIEW"),
+            ("REVIEW", "TO_DO"),
+            ("DONE", "TO_DO"),
+            ("DONE", "REVIEW"),
+        )
+
+        for current_status, target_status in invalid_transitions:
+            with self.subTest(
+                current=current_status,
+                target=target_status,
+            ):
+                state = WorkflowStateFactory.get_state(current_status)
+
+                with self.assertRaises(
+                    InvalidStateTransitionException
+                ) as context:
+                    state.validate_transition(
+                        target_status,
+                        child_statuses=[],
+                    )
+
+                self.assertEqual(
+                    context.exception.details["current_status"],
+                    current_status,
+                )
+                self.assertEqual(
+                    context.exception.details["target_status"],
+                    target_status,
+                )
