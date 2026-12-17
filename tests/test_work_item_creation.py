@@ -31,6 +31,7 @@ class FakeAsyncSession:
         self.added = None
         self.committed = False
         self.refreshed = None
+        self.lifecycle = []
 
     async def execute(self, _statement):
         self.execute_count += 1
@@ -42,12 +43,15 @@ class FakeAsyncSession:
 
     def add(self, item):
         self.added = item
+        self.lifecycle.append("add")
 
     async def commit(self):
         self.committed = True
+        self.lifecycle.append("commit")
 
     async def refresh(self, item):
         self.refreshed = item
+        self.lifecycle.append("refresh")
 
 
 class WorkItemCreationTests(unittest.TestCase):
@@ -197,6 +201,38 @@ class WorkItemCreationTests(unittest.TestCase):
             self.assertIsNone(db.added)
             self.assertFalse(db.committed)
             self.assertIsNone(db.refreshed)
+
+        import asyncio
+
+        asyncio.run(run_test())
+
+    def test_persists_commits_refreshes_and_returns_created_item(self):
+        async def run_test():
+            project_id = UUID("11111111-1111-1111-1111-111111111111")
+            creator_id = UUID("22222222-2222-2222-2222-222222222222")
+            project = type("Project", (), {"key": "PROJ"})()
+            db = FakeAsyncSession(project=project, item_count=7)
+            schema = WorkItemCreate(
+                title="Persisted work item",
+                description="Return it after refresh",
+                item_type=WorkItemType.STORY,
+                status=WorkItemStatus.TO_DO,
+                priority=WorkItemPriority.HIGH,
+                story_points=3,
+            )
+
+            item = await WorkItemService().create_work_item(
+                db=db,
+                project_id=project_id,
+                schema=schema,
+                creator_id=creator_id,
+            )
+
+            self.assertEqual(db.lifecycle, ["add", "commit", "refresh"])
+            self.assertIs(db.added, item)
+            self.assertTrue(db.committed)
+            self.assertIs(db.refreshed, item)
+            self.assertEqual(item.ticket_key, "PROJ-8")
 
         import asyncio
 
