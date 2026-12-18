@@ -37,6 +37,10 @@ class WorkItemCreate(BaseModel):
     parent_id: Optional[UUID] = None
 
 
+class WorkItemStatusUpdate(BaseModel):
+    status: WorkItemStatus
+
+
 class WorkItemResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

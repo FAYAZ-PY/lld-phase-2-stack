@@ -11,6 +11,7 @@ from app.schemas.work_item import (
     WorkItemPriority,
     WorkItemResponse,
     WorkItemStatus,
+    WorkItemStatusUpdate,
     WorkItemType,
 )
 
@@ -76,3 +77,61 @@ class WorkItemApiWiringTests(unittest.IsolatedAsyncioTestCase):
         response_payload = WorkItemResponse.model_validate(response)
         self.assertEqual(response_payload.ticket_key, "PROJ-1")
         self.assertEqual(response_payload.reporter_id, current_user_id)
+
+    async def test_transition_endpoint_delegates_to_service_and_returns_updated_item(
+        self,
+    ) -> None:
+        project_id = UUID("11111111-1111-1111-1111-111111111111")
+        item_id = UUID("33333333-3333-3333-3333-333333333333")
+        current_user_id = UUID("22222222-2222-2222-2222-222222222222")
+        db = object()
+        schema = WorkItemStatusUpdate(status=WorkItemStatus.DONE)
+        updated_item = WorkItemModel(
+            id=item_id,
+            ticket_key="PROJ-1",
+            title="Transition through the project API",
+            description=None,
+            item_type=WorkItemType.STORY.value,
+            status=WorkItemStatus.DONE.value,
+            priority=WorkItemPriority.HIGH.value,
+            story_points=5,
+            project_id=project_id,
+            sprint_id=None,
+            assignee_id=None,
+            parent_id=None,
+            reporter_id=current_user_id,
+            position=0,
+        )
+        transition_route = next(
+            route
+            for route in router.routes
+            if isinstance(route, APIRoute)
+            and route.path
+            == "/projects/{project_id}/work-items/{item_id}/status"
+            and "PATCH" in route.methods
+        )
+
+        with patch(
+            "app.api.v1.work_items.work_item_service.transition_status",
+            new_callable=AsyncMock,
+            return_value=updated_item,
+        ) as transition_status:
+            response = await transition_route.endpoint(
+                project_id=project_id,
+                item_id=item_id,
+                schema=schema,
+                db=db,
+                current_user_id=current_user_id,
+            )
+
+        transition_status.assert_awaited_once_with(
+            db=db,
+            item_id=item_id,
+            target_status=WorkItemStatus.DONE.value,
+            current_user_id=current_user_id,
+        )
+        self.assertIs(response, updated_item)
+        self.assertIs(transition_route.response_model, WorkItemResponse)
+        response_payload = WorkItemResponse.model_validate(response)
+        self.assertEqual(response_payload.id, item_id)
+        self.assertEqual(response_payload.status, WorkItemStatus.DONE)
