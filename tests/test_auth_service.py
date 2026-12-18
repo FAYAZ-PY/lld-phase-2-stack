@@ -69,3 +69,41 @@ class UserAuthenticationTests(unittest.TestCase):
             self.assertIsNotNone(db.statement)
 
         asyncio.run(run_test())
+
+    def test_returns_no_user_when_email_is_unknown(self) -> None:
+        async def run_test():
+            db = AuthAsyncSession(None)
+
+            authenticated_user = await AuthService().authenticate_user(
+                db=db,
+                email="unknown@example.com",
+                password="any password",
+            )
+
+            self.assertIsNone(authenticated_user)
+
+        asyncio.run(run_test())
+
+    def test_returns_no_user_when_password_is_incorrect(self) -> None:
+        async def run_test():
+            password = "correct horse battery staple"
+            user = type(
+                "User",
+                (),
+                {
+                    "id": UUID("11111111-1111-1111-1111-111111111111"),
+                    "email": "user@example.com",
+                    "password_hash": AuthService.hash_password(password),
+                },
+            )()
+            db = AuthAsyncSession(user)
+
+            authenticated_user = await AuthService().authenticate_user(
+                db=db,
+                email="user@example.com",
+                password="incorrect password",
+            )
+
+            self.assertIsNone(authenticated_user)
+
+        asyncio.run(run_test())
