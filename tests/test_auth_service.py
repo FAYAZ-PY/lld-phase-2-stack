@@ -146,3 +146,13 @@ class UserAuthenticationTests(unittest.TestCase):
             self.assertIsNone(authenticated_user)
 
         asyncio.run(run_test())
+
+
+class RoleAuthorizationTests(unittest.TestCase):
+    def test_allows_user_when_role_is_required(self) -> None:
+        result = AuthService.validate_role_permission(
+            user_role="Developer",
+            required_roles=["Developer", "Scrum Master"],
+        )
+
+        self.assertIsNone(result)

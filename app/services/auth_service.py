@@ -8,6 +8,7 @@ import jwt
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.exceptions import PermissionDeniedException
 from app.models.user import UserModel
 
 
@@ -46,6 +47,18 @@ class AuthService:
             "exp": expires_at,
         }
         return jwt.encode(claims, secret_key, algorithm=JWT_ALGORITHM)
+
+    @staticmethod
+    def validate_role_permission(
+        user_role: str,
+        required_roles: list[str],
+    ) -> None:
+        if user_role not in required_roles:
+            raise PermissionDeniedException(
+                user_id="CURRENT_USER",
+                required_role=",".join(required_roles),
+                action="EXECUTE_OPERATION",
+            )
 
     async def authenticate_user(
         self,
