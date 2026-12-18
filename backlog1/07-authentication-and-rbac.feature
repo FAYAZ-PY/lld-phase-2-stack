@@ -20,7 +20,7 @@ Feature: Authentication and role authorization
     When the authentication service authenticates the credentials
     Then it returns the user
 
-  Scenario: Decline invalid authentication credentials
+  Scenario: Authenticate a user with valid credentials
     Given no user exists for the supplied email or the password does not match
     When the authentication service authenticates the credentials
     Then it returns no user
