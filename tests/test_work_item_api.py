@@ -2,9 +2,13 @@ import unittest
 from unittest.mock import AsyncMock, patch
 from uuid import UUID
 
+from fastapi import Request
 from fastapi.routing import APIRoute
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.api.v1.work_items import router
+from app.core.database import get_db
+from app.main import create_app
 from app.models.work_item import WorkItemModel
 from app.schemas.work_item import (
     WorkItemCreate,
@@ -17,6 +21,72 @@ from app.schemas.work_item import (
 
 
 class WorkItemApiWiringTests(unittest.IsolatedAsyncioTestCase):
+    async def test_each_endpoint_passes_its_request_session_to_the_service(
+        self,
+    ) -> None:
+        application = create_app(async_session_factory=async_sessionmaker())
+        request = Request({"type": "http", "app": application})
+        current_user_id = UUID("22222222-2222-2222-2222-222222222222")
+        sessions = []
+
+        async def invoke_with_request_session(
+            route_path: str,
+            service_method: str,
+            endpoint_kwargs: dict,
+        ) -> None:
+            route = next(
+                route
+                for route in router.routes
+                if isinstance(route, APIRoute) and route.path == route_path
+            )
+            self.assertTrue(
+                any(
+                    dependency.call is get_db
+                    for dependency in route.dependant.dependencies
+                )
+            )
+            result = object()
+
+            async for db in get_db(request):
+                self.assertIsInstance(db, AsyncSession)
+                sessions.append(db)
+                with patch(
+                    service_method,
+                    new_callable=AsyncMock,
+                    return_value=result,
+                ) as service_call:
+                    response = await route.endpoint(
+                        **endpoint_kwargs,
+                        db=db,
+                    )
+
+                self.assertIs(response, result)
+                service_call.assert_awaited_once()
+                self.assertIs(service_call.await_args.kwargs["db"], db)
+
+        await invoke_with_request_session(
+            "/projects/{project_id}/work-items",
+            "app.api.v1.work_items.work_item_service.create_work_item",
+            {
+                "project_id": UUID("11111111-1111-1111-1111-111111111111"),
+                "schema": WorkItemCreate(title="Create with injected session"),
+                "current_user_id": current_user_id,
+            },
+        )
+        await invoke_with_request_session(
+            "/projects/{project_id}/work-items/{item_id}/status",
+            "app.api.v1.work_items.work_item_service.transition_status",
+            {
+                "project_id": UUID("11111111-1111-1111-1111-111111111111"),
+                "item_id": UUID("33333333-3333-3333-3333-333333333333"),
+                "schema": WorkItemStatusUpdate(status=WorkItemStatus.DONE),
+                "current_user_id": current_user_id,
+            },
+        )
+
+        self.assertEqual(len(sessions), 2)
+        self.assertIsNot(sessions[0], sessions[1])
+
     async def test_create_endpoint_delegates_to_service_and_returns_created_item(
         self,
     ) -> None:
