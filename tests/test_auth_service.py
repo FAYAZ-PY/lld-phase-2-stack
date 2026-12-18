@@ -1,6 +1,26 @@
+import asyncio
 import unittest
+from uuid import UUID
 
 from app.services.auth_service import AuthService
+
+
+class AuthQueryResult:
+    def __init__(self, value):
+        self.value = value
+
+    def scalar_one_or_none(self):
+        return self.value
+
+
+class AuthAsyncSession:
+    def __init__(self, user):
+        self.user = user
+        self.statement = None
+
+    async def execute(self, statement):
+        self.statement = statement
+        return AuthQueryResult(self.user)
 
 
 class PasswordHashingTests(unittest.TestCase):
@@ -22,3 +42,30 @@ class PasswordVerificationTests(unittest.TestCase):
         self.assertFalse(
             AuthService.verify_password("incorrect password", password_hash)
         )
+
+
+class UserAuthenticationTests(unittest.TestCase):
+    def test_returns_user_for_valid_credentials(self) -> None:
+        async def run_test():
+            password = "correct horse battery staple"
+            user = type(
+                "User",
+                (),
+                {
+                    "id": UUID("11111111-1111-1111-1111-111111111111"),
+                    "email": "user@example.com",
+                    "password_hash": AuthService.hash_password(password),
+                },
+            )()
+            db = AuthAsyncSession(user)
+
+            authenticated_user = await AuthService().authenticate_user(
+                db=db,
+                email="user@example.com",
+                password=password,
+            )
+
+            self.assertIs(authenticated_user, user)
+            self.assertIsNotNone(db.statement)
+
+        asyncio.run(run_test())
