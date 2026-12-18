@@ -1,8 +1,47 @@
 import asyncio
+import os
 import unittest
+from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 from uuid import UUID
 
+import jwt
+
 from app.services.auth_service import AuthService
+
+
+class AccessTokenTests(unittest.TestCase):
+    def test_creates_hs256_token_with_user_role_and_eight_hour_expiry(self) -> None:
+        user_id = UUID("11111111-1111-1111-1111-111111111111")
+        role = "Developer"
+        secret_key = "test-jwt-secret-key-for-unit-tests"
+        issued_before = datetime.now(timezone.utc)
+
+        with patch.dict(os.environ, {"JWT_SECRET_KEY": secret_key}):
+            token = AuthService.create_access_token(user_id, role)
+
+        issued_after = datetime.now(timezone.utc)
+        header = jwt.get_unverified_header(token)
+        claims = jwt.decode(token, secret_key, algorithms=["HS256"])
+        expires_at = datetime.fromtimestamp(claims["exp"], timezone.utc)
+        earliest_expiry = issued_before + timedelta(minutes=480) - timedelta(
+            seconds=1
+        )
+        latest_expiry = issued_after + timedelta(minutes=480)
+
+        self.assertEqual(header["alg"], "HS256")
+        self.assertEqual(claims["sub"], str(user_id))
+        self.assertEqual(claims["role"], role)
+        self.assertGreaterEqual(expires_at, earliest_expiry)
+        self.assertLessEqual(expires_at, latest_expiry)
+
+    def test_requires_jwt_secret_key_environment_variable(self) -> None:
+        with patch.dict(os.environ, {}, clear=True):
+            with self.assertRaisesRegex(RuntimeError, "JWT_SECRET_KEY"):
+                AuthService.create_access_token(
+                    UUID("11111111-1111-1111-1111-111111111111"),
+                    "Developer",
+                )
 
 
 class AuthQueryResult:
