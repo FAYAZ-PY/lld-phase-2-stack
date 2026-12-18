@@ -7,6 +7,7 @@ from uuid import UUID
 
 import jwt
 
+from app.core.exceptions import PermissionDeniedException
 from app.services.auth_service import AuthService
 
 
@@ -156,3 +157,21 @@ class RoleAuthorizationTests(unittest.TestCase):
         )
 
         self.assertIsNone(result)
+
+    def test_denies_user_when_role_is_not_required_and_reports_context(self) -> None:
+        required_roles = ["Product Owner", "Scrum Master"]
+
+        with self.assertRaises(PermissionDeniedException) as context:
+            AuthService.validate_role_permission(
+                user_role="Developer",
+                required_roles=required_roles,
+            )
+
+        self.assertEqual(
+            context.exception.details["required_role"],
+            ",".join(required_roles),
+        )
+        self.assertEqual(
+            context.exception.details["action"],
+            "EXECUTE_OPERATION",
+        )
