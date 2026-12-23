@@ -3,6 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.api.v1.work_items import router as work_items_router
 from app.core.error_handlers import register_exception_handlers
+from app.routers.websocket_router import router as websocket_router
 
 
 def create_app(
@@ -13,6 +14,7 @@ def create_app(
         application.state.async_session_factory = async_session_factory
     register_exception_handlers(application)
     application.include_router(work_items_router, prefix="/api/v1")
+    application.include_router(websocket_router)
     return application
 
 
