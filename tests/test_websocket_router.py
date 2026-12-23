@@ -39,6 +39,30 @@ class FakeWebSocket:
 
 
 class WebSocketAuthenticationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_rejects_jwt_without_subject_without_registering_socket(
+        self,
+    ) -> None:
+        token = jwt.encode(
+            {"exp": datetime.now(timezone.utc) + timedelta(minutes=1)},
+            JWT_SECRET,
+            algorithm=JWT_ALGORITHM,
+        )
+        websocket = FakeWebSocket()
+
+        with patch.dict(os.environ, {"JWT_SECRET_KEY": JWT_SECRET}):
+            await project_board_websocket_endpoint(
+                websocket=websocket,
+                project_id=PROJECT_ID,
+                token=token,
+            )
+
+        self.assertFalse(websocket.accepted)
+        self.assertEqual(websocket.close_code, 1008)
+        self.assertNotIn(
+            websocket,
+            ws_manager._rooms.get(PROJECT_ID, set()),
+        )
+
     async def test_rejects_invalid_or_expired_jwt_without_registering_socket(
         self,
     ) -> None:
