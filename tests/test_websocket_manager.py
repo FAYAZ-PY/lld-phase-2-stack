@@ -208,3 +208,13 @@ class ConnectionManagerBroadcastTests(unittest.IsolatedAsyncioTestCase):
             message,
         )
         other_project_socket.send_text.assert_not_awaited()
+
+    async def test_broadcast_to_empty_room_completes_without_sending(self) -> None:
+        project_id = UUID("11111111-1111-1111-1111-111111111111")
+        manager = ConnectionManager()
+        message = {"event": "WORK_ITEM_MOVED", "payload": {}}
+
+        result = await manager.broadcast_to_room(project_id, message)
+
+        self.assertIsNone(result)
+        self.assertEqual(manager._rooms, {})
