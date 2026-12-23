@@ -1,1 +1,3 @@
 fastapi>=0.100
+pydantic>=2
+sqlalchemy[asyncio]>=2
