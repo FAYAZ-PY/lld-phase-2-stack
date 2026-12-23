@@ -1,4 +1,4 @@
-from typing import Optional
+from typing import Dict, Optional
 from uuid import UUID
 
 from sqlalchemy import and_, select, update
@@ -106,3 +106,22 @@ class SprintService:
         await db.commit()
         await db.refresh(sprint)
         return sprint
+
+    async def reorder_backlog(
+        self,
+        db: AsyncSession,
+        project_id: UUID,
+        item_order_map: Dict[UUID, int],
+    ) -> None:
+        for item_id, position in item_order_map.items():
+            await db.execute(
+                update(WorkItemModel)
+                .where(
+                    and_(
+                        WorkItemModel.id == item_id,
+                        WorkItemModel.project_id == project_id,
+                    )
+                )
+                .values(position=position)
+            )
+        await db.commit()
