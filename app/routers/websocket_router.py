@@ -41,6 +41,15 @@ async def project_board_websocket_endpoint(
 
     await ws_manager.connect(project_id, websocket)
     try:
+        await ws_manager.broadcast_to_room(
+            project_id=project_id,
+            message={
+                "event": "USER_JOINED_BOARD",
+                "project_id": str(project_id),
+                "payload": {"user_id": user_data["user_id"]},
+            },
+            sender_socket=websocket,
+        )
         while True:
             await websocket.receive_text()
     except WebSocketDisconnect:

@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -25,12 +26,16 @@ class FakeWebSocket:
         self.close_code: int | None = None
         self.ready_event = asyncio.Event()
         self.disconnect_event = asyncio.Event()
+        self.sent_text: list[str] = []
 
     async def accept(self) -> None:
         self.accepted = True
 
     async def close(self, code: int) -> None:
         self.close_code = code
+
+    async def send_text(self, message: str) -> None:
+        self.sent_text.append(message)
 
     async def receive_text(self) -> str:
         self.ready_event.set()
@@ -39,6 +44,45 @@ class FakeWebSocket:
 
 
 class WebSocketAuthenticationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_notifies_other_room_members_when_user_joins(self) -> None:
+        joining_socket = FakeWebSocket()
+        peer_socket = FakeWebSocket()
+
+        with patch.dict(os.environ, {"JWT_SECRET_KEY": JWT_SECRET}):
+            token = AuthService.create_access_token(USER_ID, "Developer")
+            await ws_manager.connect(PROJECT_ID, peer_socket)
+            endpoint_task = asyncio.create_task(
+                project_board_websocket_endpoint(
+                    websocket=joining_socket,
+                    project_id=PROJECT_ID,
+                    token=token,
+                )
+            )
+
+            try:
+                await asyncio.wait_for(
+                    joining_socket.ready_event.wait(),
+                    timeout=1,
+                )
+
+                received_events = [
+                    json.loads(message) for message in peer_socket.sent_text
+                ]
+                self.assertEqual(len(received_events), 1)
+                self.assertEqual(
+                    received_events[0]["event"],
+                    "USER_JOINED_BOARD",
+                )
+                self.assertEqual(
+                    received_events[0]["payload"]["user_id"],
+                    str(USER_ID),
+                )
+                self.assertEqual(joining_socket.sent_text, [])
+            finally:
+                joining_socket.disconnect_event.set()
+                await asyncio.wait_for(endpoint_task, timeout=1)
+                await ws_manager.disconnect(PROJECT_ID, peer_socket)
+
     async def test_rejects_handshake_without_token_query_parameter(self) -> None:
         path = f"/ws/projects/{PROJECT_ID}/board"
         sent_events: list[dict] = []
