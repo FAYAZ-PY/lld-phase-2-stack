@@ -44,6 +44,57 @@ class FakeWebSocket:
 
 
 class WebSocketAuthenticationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_removes_disconnected_socket_and_notifies_room_members(
+        self,
+    ) -> None:
+        joining_socket = FakeWebSocket()
+        peer_socket = FakeWebSocket()
+
+        with patch.dict(os.environ, {"JWT_SECRET_KEY": JWT_SECRET}):
+            token = AuthService.create_access_token(USER_ID, "Developer")
+            await ws_manager.connect(PROJECT_ID, peer_socket)
+            endpoint_task = asyncio.create_task(
+                project_board_websocket_endpoint(
+                    websocket=joining_socket,
+                    project_id=PROJECT_ID,
+                    token=token,
+                )
+            )
+
+            try:
+                await asyncio.wait_for(
+                    joining_socket.ready_event.wait(),
+                    timeout=1,
+                )
+                peer_socket.sent_text.clear()
+                joining_socket.disconnect_event.set()
+                await asyncio.wait_for(endpoint_task, timeout=1)
+
+                received_events = [
+                    json.loads(message) for message in peer_socket.sent_text
+                ]
+                self.assertEqual(len(received_events), 1)
+                self.assertEqual(
+                    received_events[0]["event"],
+                    "USER_LEFT_BOARD",
+                )
+                self.assertEqual(
+                    received_events[0]["payload"]["user_id"],
+                    str(USER_ID),
+                )
+                self.assertNotIn(
+                    joining_socket,
+                    ws_manager._rooms.get(PROJECT_ID, set()),
+                )
+                self.assertIn(
+                    peer_socket,
+                    ws_manager._rooms.get(PROJECT_ID, set()),
+                )
+            finally:
+                joining_socket.disconnect_event.set()
+                await asyncio.wait_for(endpoint_task, timeout=1)
+                await ws_manager.disconnect(PROJECT_ID, peer_socket)
+
     async def test_notifies_other_room_members_when_user_joins(self) -> None:
         joining_socket = FakeWebSocket()
         peer_socket = FakeWebSocket()

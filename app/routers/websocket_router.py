@@ -40,6 +40,7 @@ async def project_board_websocket_endpoint(
         return
 
     await ws_manager.connect(project_id, websocket)
+    client_disconnected = False
     try:
         await ws_manager.broadcast_to_room(
             project_id=project_id,
@@ -53,6 +54,15 @@ async def project_board_websocket_endpoint(
         while True:
             await websocket.receive_text()
     except WebSocketDisconnect:
-        pass
+        client_disconnected = True
     finally:
         await ws_manager.disconnect(project_id, websocket)
+        if client_disconnected:
+            await ws_manager.broadcast_to_room(
+                project_id=project_id,
+                message={
+                    "event": "USER_LEFT_BOARD",
+                    "project_id": str(project_id),
+                    "payload": {"user_id": user_data["user_id"]},
+                },
+            )
