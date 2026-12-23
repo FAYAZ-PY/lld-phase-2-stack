@@ -1,8 +1,12 @@
 import asyncio
 import json
+import logging
 from uuid import UUID
 
 from fastapi import WebSocket
+
+
+logger = logging.getLogger("scrum_system.websocket")
 
 
 class ConnectionManager:
@@ -35,6 +39,18 @@ class ConnectionManager:
             sockets = list(self._rooms.get(project_id, set()))
 
         payload = json.dumps(message)
+        stale_sockets = []
         for socket in sockets:
-            if socket is not sender_socket:
+            if socket is sender_socket:
+                continue
+            try:
                 await socket.send_text(payload)
+            except Exception as error:
+                logger.warning("Failed to send message over WebSocket: %s", error)
+                stale_sockets.append(socket)
+
+        if stale_sockets:
+            async with self._lock:
+                room = self._rooms.get(project_id)
+                if room is not None:
+                    room.difference_update(stale_sockets)

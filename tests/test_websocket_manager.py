@@ -218,3 +218,25 @@ class ConnectionManagerBroadcastTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertIsNone(result)
         self.assertEqual(manager._rooms, {})
+
+    async def test_removes_failed_socket_and_continues_broadcasting(self) -> None:
+        project_id = UUID("11111111-1111-1111-1111-111111111111")
+        failed_socket = Mock(spec=WebSocket)
+        failed_socket.accept = AsyncMock()
+        failed_socket.send_text = AsyncMock(
+            side_effect=RuntimeError("socket is closed")
+        )
+        healthy_socket = Mock(spec=WebSocket)
+        healthy_socket.accept = AsyncMock()
+        healthy_socket.send_text = AsyncMock()
+        manager = ConnectionManager()
+        message = {"event": "WORK_ITEM_MOVED", "payload": {}}
+
+        await manager.connect(project_id, failed_socket)
+        await manager.connect(project_id, healthy_socket)
+        await manager.broadcast_to_room(project_id, message)
+
+        failed_socket.send_text.assert_awaited_once()
+        healthy_socket.send_text.assert_awaited_once()
+        self.assertNotIn(failed_socket, manager._rooms[project_id])
+        self.assertIn(healthy_socket, manager._rooms[project_id])
