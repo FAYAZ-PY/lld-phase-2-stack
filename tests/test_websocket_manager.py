@@ -1,3 +1,4 @@
+import asyncio
 import unittest
 from unittest.mock import AsyncMock, Mock
 from uuid import UUID
@@ -98,3 +99,30 @@ class ConnectionManagerConnectTests(unittest.IsolatedAsyncioTestCase):
         await manager.disconnect(project_id, websocket)
 
         self.assertEqual(manager._rooms, {})
+
+    async def test_concurrent_connects_and_disconnects_preserve_room_membership(
+        self,
+    ) -> None:
+        project_id = UUID("11111111-1111-1111-1111-111111111111")
+        existing_sockets = [Mock(spec=WebSocket) for _ in range(10)]
+        incoming_sockets = [Mock(spec=WebSocket) for _ in range(10)]
+        for websocket in existing_sockets + incoming_sockets:
+            websocket.accept = AsyncMock()
+
+        manager = ConnectionManager()
+        for websocket in existing_sockets:
+            await manager.connect(project_id, websocket)
+
+        operations = [
+            manager.connect(project_id, websocket)
+            for websocket in incoming_sockets
+        ] + [
+            manager.disconnect(project_id, websocket)
+            for websocket in existing_sockets
+        ]
+        await asyncio.gather(*operations)
+
+        self.assertEqual(
+            manager._rooms[project_id],
+            set(incoming_sockets),
+        )
