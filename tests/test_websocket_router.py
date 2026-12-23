@@ -39,6 +39,44 @@ class FakeWebSocket:
 
 
 class WebSocketAuthenticationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_rejects_handshake_without_token_query_parameter(self) -> None:
+        path = f"/ws/projects/{PROJECT_ID}/board"
+        sent_events: list[dict] = []
+
+        async def receive() -> dict:
+            return {"type": "websocket.connect"}
+
+        async def send(message: dict) -> None:
+            sent_events.append(message)
+
+        scope = {
+            "type": "websocket",
+            "asgi": {"version": "3.0", "spec_version": "2.3"},
+            "http_version": "1.1",
+            "scheme": "ws",
+            "server": ("testserver", 80),
+            "client": ("testclient", 12345),
+            "root_path": "",
+            "path": path,
+            "raw_path": path.encode("ascii"),
+            "query_string": b"",
+            "headers": [(b"host", b"testserver")],
+            "subprotocols": [],
+            "state": {},
+        }
+
+        await app(scope, receive, send)
+
+        self.assertNotIn(
+            "websocket.accept",
+            [event["type"] for event in sent_events],
+        )
+        close_events = [
+            event for event in sent_events if event["type"] == "websocket.close"
+        ]
+        self.assertTrue(close_events)
+        self.assertEqual(close_events[0]["code"], 1008)
+
     async def test_rejects_jwt_without_subject_without_registering_socket(
         self,
     ) -> None:
