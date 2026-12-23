@@ -1,13 +1,15 @@
 import asyncio
 import os
 import unittest
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 from uuid import UUID
 
+import jwt
 from fastapi import WebSocketDisconnect
 
 from app.main import app
-from app.services.auth_service import AuthService
+from app.services.auth_service import AuthService, JWT_ALGORITHM
 from app.websocket.manager import ws_manager
 from app.routers.websocket_router import project_board_websocket_endpoint
 
@@ -20,11 +22,15 @@ JWT_SECRET = "test-jwt-secret-key-for-unit-tests"
 class FakeWebSocket:
     def __init__(self) -> None:
         self.accepted = False
+        self.close_code: int | None = None
         self.ready_event = asyncio.Event()
         self.disconnect_event = asyncio.Event()
 
     async def accept(self) -> None:
         self.accepted = True
+
+    async def close(self, code: int) -> None:
+        self.close_code = code
 
     async def receive_text(self) -> str:
         self.ready_event.set()
@@ -33,6 +39,35 @@ class FakeWebSocket:
 
 
 class WebSocketAuthenticationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_rejects_invalid_or_expired_jwt_without_registering_socket(
+        self,
+    ) -> None:
+        expired_token = jwt.encode(
+            {
+                "sub": str(USER_ID),
+                "exp": datetime.now(timezone.utc) - timedelta(seconds=1),
+            },
+            JWT_SECRET,
+            algorithm=JWT_ALGORITHM,
+        )
+
+        with patch.dict(os.environ, {"JWT_SECRET_KEY": JWT_SECRET}):
+            for token in ("not-a-jwt", expired_token):
+                with self.subTest(token=token):
+                    websocket = FakeWebSocket()
+                    await project_board_websocket_endpoint(
+                        websocket=websocket,
+                        project_id=PROJECT_ID,
+                        token=token,
+                    )
+
+                    self.assertFalse(websocket.accepted)
+                    self.assertEqual(websocket.close_code, 1008)
+                    self.assertNotIn(
+                        websocket,
+                        ws_manager._rooms.get(PROJECT_ID, set()),
+                    )
+
     async def test_accepts_valid_jwt_and_registers_socket_in_project_room(
         self,
     ) -> None:
