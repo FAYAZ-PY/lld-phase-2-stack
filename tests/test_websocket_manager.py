@@ -84,3 +84,17 @@ class ConnectionManagerConnectTests(unittest.IsolatedAsyncioTestCase):
         await manager.disconnect(project_id, websocket)
 
         self.assertNotIn(project_id, manager._rooms)
+
+    async def test_repeated_disconnect_cleanup_keeps_registry_consistent(
+        self,
+    ) -> None:
+        project_id = UUID("11111111-1111-1111-1111-111111111111")
+        websocket = Mock(spec=WebSocket)
+        websocket.accept = AsyncMock()
+        manager = ConnectionManager()
+        await manager.connect(project_id, websocket)
+        await manager.disconnect(project_id, websocket)
+
+        await manager.disconnect(project_id, websocket)
+
+        self.assertEqual(manager._rooms, {})
