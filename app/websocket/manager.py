@@ -16,5 +16,10 @@ class ConnectionManager:
 
     async def disconnect(self, project_id: UUID, websocket: WebSocket) -> None:
         async with self._lock:
-            if project_id in self._rooms:
-                self._rooms[project_id].discard(websocket)
+            room = self._rooms.get(project_id)
+            if room is None:
+                return
+
+            room.discard(websocket)
+            if not room:
+                del self._rooms[project_id]
