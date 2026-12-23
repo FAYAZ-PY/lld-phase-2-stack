@@ -1,4 +1,5 @@
 import asyncio
+import json
 import unittest
 from unittest.mock import AsyncMock, Mock
 from uuid import UUID
@@ -125,4 +126,36 @@ class ConnectionManagerConnectTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             manager._rooms[project_id],
             set(incoming_sockets),
+        )
+
+
+class ConnectionManagerBroadcastTests(unittest.IsolatedAsyncioTestCase):
+    async def test_broadcasts_json_text_to_every_client_in_project_room(self) -> None:
+        project_id = UUID("11111111-1111-1111-1111-111111111111")
+        first_socket = Mock(spec=WebSocket)
+        first_socket.accept = AsyncMock()
+        first_socket.send_text = AsyncMock()
+        second_socket = Mock(spec=WebSocket)
+        second_socket.accept = AsyncMock()
+        second_socket.send_text = AsyncMock()
+        manager = ConnectionManager()
+        message = {
+            "event": "WORK_ITEM_MOVED",
+            "project_id": str(project_id),
+            "payload": {"work_item_id": "work-item-1"},
+        }
+
+        await manager.connect(project_id, first_socket)
+        await manager.connect(project_id, second_socket)
+        await manager.broadcast_to_room(project_id, message)
+
+        first_socket.send_text.assert_awaited_once()
+        second_socket.send_text.assert_awaited_once()
+        self.assertEqual(
+            json.loads(first_socket.send_text.await_args.args[0]),
+            message,
+        )
+        self.assertEqual(
+            json.loads(second_socket.send_text.await_args.args[0]),
+            message,
         )

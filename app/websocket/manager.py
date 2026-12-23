@@ -1,4 +1,5 @@
 import asyncio
+import json
 from uuid import UUID
 
 from fastapi import WebSocket
@@ -23,3 +24,17 @@ class ConnectionManager:
             room.discard(websocket)
             if not room:
                 del self._rooms[project_id]
+
+    async def broadcast_to_room(
+        self,
+        project_id: UUID,
+        message: dict,
+        sender_socket: WebSocket | None = None,
+    ) -> None:
+        async with self._lock:
+            sockets = list(self._rooms.get(project_id, set()))
+
+        payload = json.dumps(message)
+        for socket in sockets:
+            if socket != sender_socket:
+                await socket.send_text(payload)
