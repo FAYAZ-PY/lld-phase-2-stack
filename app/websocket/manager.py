@@ -54,3 +54,5 @@ class ConnectionManager:
                 room = self._rooms.get(project_id)
                 if room is not None:
                     room.difference_update(stale_sockets)
+                    if not room:
+                        del self._rooms[project_id]
