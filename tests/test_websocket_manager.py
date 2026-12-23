@@ -159,3 +159,29 @@ class ConnectionManagerBroadcastTests(unittest.IsolatedAsyncioTestCase):
             json.loads(second_socket.send_text.await_args.args[0]),
             message,
         )
+
+    async def test_excludes_originating_socket_from_broadcast(self) -> None:
+        project_id = UUID("11111111-1111-1111-1111-111111111111")
+        sender_socket = Mock(spec=WebSocket)
+        sender_socket.accept = AsyncMock()
+        sender_socket.send_text = AsyncMock()
+        peer_socket = Mock(spec=WebSocket)
+        peer_socket.accept = AsyncMock()
+        peer_socket.send_text = AsyncMock()
+        manager = ConnectionManager()
+        message = {"event": "WORK_ITEM_MOVED", "payload": {}}
+
+        await manager.connect(project_id, sender_socket)
+        await manager.connect(project_id, peer_socket)
+        await manager.broadcast_to_room(
+            project_id,
+            message,
+            sender_socket=sender_socket,
+        )
+
+        sender_socket.send_text.assert_not_awaited()
+        peer_socket.send_text.assert_awaited_once()
+        self.assertEqual(
+            json.loads(peer_socket.send_text.await_args.args[0]),
+            message,
+        )

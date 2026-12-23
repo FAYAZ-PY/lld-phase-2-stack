@@ -36,5 +36,5 @@ class ConnectionManager:
 
         payload = json.dumps(message)
         for socket in sockets:
-            if socket != sender_socket:
+            if socket is not sender_socket:
                 await socket.send_text(payload)
