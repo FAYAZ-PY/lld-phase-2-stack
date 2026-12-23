@@ -19,3 +19,24 @@ class ConnectionManagerConnectTests(unittest.IsolatedAsyncioTestCase):
         websocket.accept.assert_awaited_once_with()
         self.assertIn(project_id, manager._rooms)
         self.assertIn(websocket, manager._rooms[project_id])
+
+    async def test_keeps_connections_in_separate_project_rooms(self) -> None:
+        first_project_id = UUID("11111111-1111-1111-1111-111111111111")
+        second_project_id = UUID("22222222-2222-2222-2222-222222222222")
+        first_websocket = Mock(spec=WebSocket)
+        first_websocket.accept = AsyncMock()
+        second_websocket = Mock(spec=WebSocket)
+        second_websocket.accept = AsyncMock()
+        manager = ConnectionManager()
+
+        await manager.connect(first_project_id, first_websocket)
+        await manager.connect(second_project_id, second_websocket)
+
+        self.assertEqual(
+            manager._rooms[first_project_id],
+            {first_websocket},
+        )
+        self.assertEqual(
+            manager._rooms[second_project_id],
+            {second_websocket},
+        )
