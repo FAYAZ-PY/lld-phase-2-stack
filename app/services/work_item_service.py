@@ -10,6 +10,7 @@ from app.core.exceptions import (
 from app.models.project import ProjectModel
 from app.models.work_item import WorkItemModel
 from app.schemas.work_item import WorkItemCreate
+from app.services.workflow_state import WorkflowStateFactory
 
 
 class WorkItemService:
@@ -69,3 +70,37 @@ class WorkItemService:
         await db.commit()
         await db.refresh(work_item)
         return work_item
+
+    async def transition_status(
+        self,
+        db: AsyncSession,
+        item_id: UUID,
+        target_status: str,
+        current_user_id: UUID,
+    ) -> WorkItemModel:
+        del current_user_id
+
+        item_result = await db.execute(
+            select(WorkItemModel).where(WorkItemModel.id == item_id)
+        )
+        item = item_result.scalar_one_or_none()
+        if not item:
+            raise WorkItemNotFoundException(str(item_id))
+
+        children_result = await db.execute(
+            select(WorkItemModel.status).where(
+                WorkItemModel.parent_id == item_id
+            )
+        )
+        child_statuses = list(children_result.scalars().all())
+
+        current_state = WorkflowStateFactory.get_state(item.status)
+        current_state.validate_transition(
+            target_status,
+            child_statuses=child_statuses,
+        )
+
+        item.status = target_status
+        await db.commit()
+        await db.refresh(item)
+        return item
