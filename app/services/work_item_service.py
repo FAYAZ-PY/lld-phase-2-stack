@@ -104,3 +104,24 @@ class WorkItemService:
         await db.commit()
         await db.refresh(item)
         return item
+
+    async def assign_user(
+        self,
+        db: AsyncSession,
+        item_id: UUID,
+        assignee_id: UUID | None,
+        current_user_id: UUID,
+    ) -> WorkItemModel:
+        del current_user_id
+
+        item_result = await db.execute(
+            select(WorkItemModel).where(WorkItemModel.id == item_id)
+        )
+        item = item_result.scalar_one_or_none()
+        if not item:
+            raise WorkItemNotFoundException(str(item_id))
+
+        item.assignee_id = assignee_id
+        await db.commit()
+        await db.refresh(item)
+        return item
