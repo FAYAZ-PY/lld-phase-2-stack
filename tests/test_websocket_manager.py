@@ -185,3 +185,26 @@ class ConnectionManagerBroadcastTests(unittest.IsolatedAsyncioTestCase):
             json.loads(peer_socket.send_text.await_args.args[0]),
             message,
         )
+
+    async def test_broadcasts_only_to_the_requested_project_room(self) -> None:
+        project_id = UUID("11111111-1111-1111-1111-111111111111")
+        other_project_id = UUID("22222222-2222-2222-2222-222222222222")
+        project_socket = Mock(spec=WebSocket)
+        project_socket.accept = AsyncMock()
+        project_socket.send_text = AsyncMock()
+        other_project_socket = Mock(spec=WebSocket)
+        other_project_socket.accept = AsyncMock()
+        other_project_socket.send_text = AsyncMock()
+        manager = ConnectionManager()
+        message = {"event": "WORK_ITEM_MOVED", "payload": {}}
+
+        await manager.connect(project_id, project_socket)
+        await manager.connect(other_project_id, other_project_socket)
+        await manager.broadcast_to_room(project_id, message)
+
+        project_socket.send_text.assert_awaited_once()
+        self.assertEqual(
+            json.loads(project_socket.send_text.await_args.args[0]),
+            message,
+        )
+        other_project_socket.send_text.assert_not_awaited()
