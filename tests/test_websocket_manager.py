@@ -56,3 +56,20 @@ class ConnectionManagerConnectTests(unittest.IsolatedAsyncioTestCase):
             manager._rooms[project_id],
             {first_websocket, second_websocket},
         )
+
+    async def test_removes_disconnected_connection_from_project_room(self) -> None:
+        project_id = UUID("11111111-1111-1111-1111-111111111111")
+        disconnected_websocket = Mock(spec=WebSocket)
+        disconnected_websocket.accept = AsyncMock()
+        active_websocket = Mock(spec=WebSocket)
+        active_websocket.accept = AsyncMock()
+        manager = ConnectionManager()
+        await manager.connect(project_id, disconnected_websocket)
+        await manager.connect(project_id, active_websocket)
+
+        await manager.disconnect(project_id, disconnected_websocket)
+
+        self.assertEqual(
+            manager._rooms[project_id],
+            {active_websocket},
+        )

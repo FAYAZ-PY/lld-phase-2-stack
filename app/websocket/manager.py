@@ -13,3 +13,8 @@ class ConnectionManager:
         await websocket.accept()
         async with self._lock:
             self._rooms.setdefault(project_id, set()).add(websocket)
+
+    async def disconnect(self, project_id: UUID, websocket: WebSocket) -> None:
+        async with self._lock:
+            if project_id in self._rooms:
+                self._rooms[project_id].discard(websocket)
