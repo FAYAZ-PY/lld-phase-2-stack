@@ -2,7 +2,7 @@ from enum import Enum
 from typing import Optional
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 
 class WorkItemType(str, Enum):
@@ -35,3 +35,26 @@ class WorkItemCreate(BaseModel):
     sprint_id: Optional[UUID] = None
     assignee_id: Optional[UUID] = None
     parent_id: Optional[UUID] = None
+
+
+class WorkItemStatusUpdate(BaseModel):
+    status: WorkItemStatus
+
+
+class WorkItemResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    ticket_key: str
+    title: str
+    description: Optional[str]
+    item_type: WorkItemType
+    status: WorkItemStatus
+    priority: WorkItemPriority
+    story_points: Optional[int]
+    project_id: UUID
+    sprint_id: Optional[UUID]
+    assignee_id: Optional[UUID]
+    parent_id: Optional[UUID]
+    reporter_id: UUID
+    position: int
